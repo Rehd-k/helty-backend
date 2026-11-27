@@ -20,6 +20,24 @@ describe('validateStaffRolePairing', () => {
     ).toThrow(/not valid for accountType/);
   });
 
+  it('accepts AUDITOR for AUDIT', () => {
+    expect(() =>
+      validateStaffRolePairing({
+        accountType: AccountType.AUDIT,
+        staffRole: StaffRole.AUDITOR,
+      }),
+    ).not.toThrow();
+  });
+
+  it('rejects AUDITOR for ACCOUNTING', () => {
+    expect(() =>
+      validateStaffRolePairing({
+        accountType: AccountType.ACCOUNTING,
+        staffRole: StaffRole.AUDITOR,
+      }),
+    ).toThrow(/not valid for accountType/);
+  });
+
   it('accepts JANITOR_HEAD for JANITOR', () => {
     expect(() =>
       validateStaffRolePairing({

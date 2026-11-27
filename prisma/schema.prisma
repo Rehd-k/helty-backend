@@ -2206,6 +2206,7 @@ enum AccountType {
   DIALYSIS
   THEATRE
   JANITOR
+  AUDIT
   SUPER_ADMIN
   DISPLAY
 }
@@ -2286,6 +2287,9 @@ enum StaffRole {
   THEATRE_RECEPTIONIST
   // Housekeeping
   JANITOR_HEAD
+  // Audit (read-only oversight)
+  AUDIT_HEAD
+  AUDITOR
   SUPER_ADMIN
   // Waiting-room display kiosk
   DISPLAY_SCREEN

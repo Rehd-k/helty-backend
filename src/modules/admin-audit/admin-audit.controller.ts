@@ -17,7 +17,7 @@ type JwtUser = {
   staffRole?: string;
 };
 
-function assertSuperAdminOnly(user: JwtUser | undefined): void {
+function assertCanViewStaffAudit(user: JwtUser | undefined): void {
   const accountType = (user?.accountType ?? '')
     .trim()
     .toUpperCase()
@@ -26,22 +26,32 @@ function assertSuperAdminOnly(user: JwtUser | undefined): void {
     .trim()
     .toUpperCase()
     .replace(/-/g, '_');
-  if (accountType !== 'SUPER_ADMIN' && staffRole !== 'SUPER_ADMIN') {
-    throw new ForbiddenException('Only SUPER_ADMIN can view staff audit logs');
+  const allowed =
+    accountType === 'SUPER_ADMIN' ||
+    staffRole === 'SUPER_ADMIN' ||
+    accountType === 'AUDIT' ||
+    staffRole === 'AUDITOR' ||
+    staffRole === 'AUDIT_HEAD';
+  if (!allowed) {
+    throw new ForbiddenException(
+      'Only SUPER_ADMIN or the audit department can view staff audit logs',
+    );
   }
 }
 
 @ApiTags('Admin – Audit logs')
 @Controller('admin/audit-logs')
 @UseGuards(JwtAuthGuard, AccessGuard)
-@AccountTypes('SUPER_ADMIN')
+@AccountTypes('SUPER_ADMIN', 'AUDIT')
 export class AdminAuditController {
   constructor(private readonly service: AdminAuditService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Staff activity audit log (SUPER_ADMIN)' })
+  @ApiOperation({
+    summary: 'Staff activity audit log (SUPER_ADMIN or audit department)',
+  })
   list(@Query() q: AdminAuditQueryDto, @Req() req: { user?: JwtUser }) {
-    assertSuperAdminOnly(req.user);
+    assertCanViewStaffAudit(req.user);
     return this.service.list(q);
   }
 }

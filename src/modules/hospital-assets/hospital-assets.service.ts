@@ -65,10 +65,14 @@ export class HospitalAssetsService {
       };
     }
 
-    const headed = headedAccountTypeForRole(
+    const headedRole = headedAccountTypeForRole(
       actor.staffRole,
       actor.accountType,
     );
+    const headed =
+      headedRole && isOperationalInventoryDepartment(headedRole)
+        ? headedRole
+        : null;
     const grants = await this.prisma.hospitalAssetAccessGrant.findMany({
       where: { staffId: actor.id },
     });
@@ -152,10 +156,14 @@ export class HospitalAssetsService {
       }
       return requested;
     }
-    const headed = headedAccountTypeForRole(
+    const headedRole = headedAccountTypeForRole(
       actor.staffRole,
       actor.accountType,
     );
+    const headed =
+      headedRole && isOperationalInventoryDepartment(headedRole)
+        ? headedRole
+        : null;
     if (headed) {
       if (requested && requested !== headed) {
         throw new ForbiddenException(

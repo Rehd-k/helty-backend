@@ -81,6 +81,10 @@ const ACCOUNT_TYPE_ALLOWED_ROLES: Record<AccountType, ReadonlySet<StaffRole>> =
     ]),
     [AccountType.THEATRE]: THEATRE_ACCOUNT_TYPE_ROLES,
     [AccountType.JANITOR]: new Set([StaffRole.JANITOR_HEAD]),
+    [AccountType.AUDIT]: new Set([
+      StaffRole.AUDIT_HEAD,
+      StaffRole.AUDITOR,
+    ]),
     [AccountType.SUPER_ADMIN]: new Set([StaffRole.SUPER_ADMIN]),
     [AccountType.DISPLAY]: new Set([StaffRole.DISPLAY_SCREEN]),
   };

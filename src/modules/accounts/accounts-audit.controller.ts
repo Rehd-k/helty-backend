@@ -11,7 +11,11 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccountTypes } from '../../common/decorators/account-types.decorator';
 import { JwtAuthGuard, AccessGuard } from '../../common/guards';
-import { ACCOUNT_HEAD_ACCESS, ACCOUNTING_ACCESS } from './accounts.constants';
+import {
+  ACCOUNT_HEAD_ACCESS,
+  FINANCE_AUDIT_READ_ACCESS,
+  FINANCE_HEAD_AND_AUDIT_READ,
+} from './accounts.constants';
 import { AccountsAuditService } from './accounts-audit.service';
 import {
   AccountsAuditLogsQueryDto,
@@ -23,7 +27,7 @@ import { AcknowledgeComplianceDto } from './dto/accounts-body.dto';
 @ApiTags('Accounts - Audit')
 @Controller('accounts/audit')
 @UseGuards(JwtAuthGuard, AccessGuard)
-@AccountTypes(...ACCOUNTING_ACCESS)
+@AccountTypes(...FINANCE_AUDIT_READ_ACCESS)
 export class AccountsAuditController {
   constructor(private readonly service: AccountsAuditService) {}
 
@@ -57,14 +61,14 @@ export class AccountsAuditController {
   }
 
   @Get('leak-detection')
-  @AccountTypes(...ACCOUNT_HEAD_ACCESS)
+  @AccountTypes(...FINANCE_HEAD_AND_AUDIT_READ)
   @ApiOperation({ summary: 'Revenue leak detection (account head)' })
   leakDetection() {
     return this.service.leakDetection();
   }
 
   @Get('staff-activity')
-  @AccountTypes(...ACCOUNT_HEAD_ACCESS)
+  @AccountTypes(...FINANCE_HEAD_AND_AUDIT_READ)
   @ApiOperation({ summary: 'Staff finance activity (account head)' })
   staffActivity(@Query() q: AccountsPeriodQueryDto) {
     return this.service.staffActivity(q);

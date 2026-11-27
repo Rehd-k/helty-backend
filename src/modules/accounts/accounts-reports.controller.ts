@@ -2,7 +2,10 @@ import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccountTypes } from '../../common/decorators/account-types.decorator';
 import { JwtAuthGuard, AccessGuard } from '../../common/guards';
-import { ACCOUNT_HEAD_ACCESS, ACCOUNTING_ACCESS } from './accounts.constants';
+import {
+  FINANCE_AUDIT_READ_ACCESS,
+  FINANCE_HEAD_AND_AUDIT_READ,
+} from './accounts.constants';
 import { AccountsReportsService } from './accounts-reports.service';
 import {
   AccountsAgingQueryDto,
@@ -15,7 +18,7 @@ import {
 @ApiTags('Accounts - Reports')
 @Controller('accounts/reports')
 @UseGuards(JwtAuthGuard, AccessGuard)
-@AccountTypes(...ACCOUNTING_ACCESS)
+@AccountTypes(...FINANCE_AUDIT_READ_ACCESS)
 export class AccountsReportsController {
   constructor(private readonly service: AccountsReportsService) {}
 
@@ -39,7 +42,7 @@ export class AccountsReportsController {
 
   
   @Get('revenue-by-service/details')
-  @AccountTypes(...ACCOUNTING_ACCESS, 'BILLING_HEAD')
+  @AccountTypes(...FINANCE_AUDIT_READ_ACCESS, 'BILLING_HEAD')
   @ApiOperation({
     summary: 'Revenue by service category — payment drill-down',
     description:
@@ -50,21 +53,21 @@ export class AccountsReportsController {
   }
 
   @Get('revenue-by-service')
-  @AccountTypes(...ACCOUNTING_ACCESS, 'BILLING_HEAD')
+  @AccountTypes(...FINANCE_AUDIT_READ_ACCESS, 'BILLING_HEAD')
   @ApiOperation({ summary: 'Revenue breakdown by service category' })
   revenueByService(@Query() q: AccountsReportPeriodQueryDto) {
     return this.service.revenueByService(q);
   }
 
   @Get('profit-loss')
-  @AccountTypes(...ACCOUNT_HEAD_ACCESS)
+  @AccountTypes(...FINANCE_HEAD_AND_AUDIT_READ)
   @ApiOperation({ summary: 'Profit and loss statement (account head)' })
   profitLoss(@Query() q: AccountsPeriodQueryDto) {
     return this.service.profitLoss(q);
   }
 
   @Get('cash-flow')
-  @AccountTypes(...ACCOUNT_HEAD_ACCESS)
+  @AccountTypes(...FINANCE_HEAD_AND_AUDIT_READ)
   @ApiOperation({ summary: 'Cash flow statement (account head)' })
   cashFlow(@Query() q: AccountsPeriodQueryDto) {
     return this.service.cashFlow(q);
@@ -77,7 +80,7 @@ export class AccountsReportsController {
   }
 
   @Get('period-comparison')
-  @AccountTypes(...ACCOUNT_HEAD_ACCESS)
+  @AccountTypes(...FINANCE_HEAD_AND_AUDIT_READ)
   @ApiOperation({ summary: 'Period-over-period comparison (account head)' })
   periodComparison(@Query() q: AccountsPeriodQueryDto) {
     return this.service.periodComparison(q);

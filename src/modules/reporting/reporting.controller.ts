@@ -33,6 +33,7 @@ const REPORTING_ACCESS = [
   'LABORATORY',
   'RADIOLOGY',
   'PHARMACY',
+  'AUDIT',
 ] as const;
 
 @ApiTags('Reports')

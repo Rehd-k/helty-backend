@@ -54,6 +54,7 @@ export class CmdAnalyticsController {
   }
 
   @Get('audit/logs')
+  @AccountTypes('CMD', 'CMAC', 'SUPER_ADMIN', 'AUDIT')
   auditLogs(@Query() q: CmdAnalyticsQueryDto) {
     return this.service.auditLogs(q);
   }

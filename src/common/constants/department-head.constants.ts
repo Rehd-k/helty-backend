@@ -18,6 +18,7 @@ export const DEPARTMENT_HEAD_ACCOUNT_TYPES = [
   AccountType.DIALYSIS,
   AccountType.THEATRE,
   AccountType.JANITOR,
+  AccountType.AUDIT,
 ] as const;
 
 export type HeadedAccountType = (typeof DEPARTMENT_HEAD_ACCOUNT_TYPES)[number];
@@ -40,6 +41,7 @@ export const HEAD_ROLE_BY_ACCOUNT_TYPE: Record<HeadedAccountType, StaffRole> = {
   [AccountType.DIALYSIS]: StaffRole.DIALYSIS_HEAD,
   [AccountType.THEATRE]: StaffRole.THEATRE_HEAD,
   [AccountType.JANITOR]: StaffRole.JANITOR_HEAD,
+  [AccountType.AUDIT]: StaffRole.AUDIT_HEAD,
 };
 
 const HEAD_ROLES = new Set<StaffRole>(Object.values(HEAD_ROLE_BY_ACCOUNT_TYPE));
@@ -76,6 +78,8 @@ export function isHospitalWideInventoryRole(input: {
 export function isOperationalInventoryDepartment(
   accountType?: string | null,
 ): accountType is HeadedAccountType {
+  // Audit reviews records. It does not hold department equipment.
+  if (accountType === AccountType.AUDIT) return false;
   return (DEPARTMENT_HEAD_ACCOUNT_TYPES as readonly string[]).includes(
     accountType ?? '',
   );

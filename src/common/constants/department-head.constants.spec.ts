@@ -4,6 +4,7 @@ import {
   headedAccountTypeForRole,
   isDepartmentHeadRole,
   isHospitalWideInventoryRole,
+  isOperationalInventoryDepartment,
   usesGenericDepartmentRoster,
 } from './department-head.constants';
 
@@ -51,5 +52,7 @@ describe('department-head constants', () => {
     expect(usesGenericDepartmentRoster(AccountType.NURSE)).toBe(false);
     expect(usesGenericDepartmentRoster(AccountType.JANITOR)).toBe(false);
     expect(usesGenericDepartmentRoster(AccountType.PHYSICIAN)).toBe(true);
+    expect(usesGenericDepartmentRoster(AccountType.AUDIT)).toBe(true);
+    expect(isOperationalInventoryDepartment(AccountType.AUDIT)).toBe(false);
   });
 });
