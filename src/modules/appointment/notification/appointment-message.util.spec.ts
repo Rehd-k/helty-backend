@@ -22,6 +22,35 @@ describe('appointment-message.util', () => {
     expect(messages.sms).toContain('Helty Hospital');
   });
 
+  it('builds a request-received message that is not a confirmation', () => {
+    const messages = buildAppointmentMessages({
+      kind: 'CREATED',
+      phase: 'requested',
+      patientName: 'Jane Doe',
+      appointmentDate: new Date('2026-05-27T09:00:00.000Z'),
+      hospitalName: 'Helty Hospital',
+    });
+
+    expect(messages.subject).toContain('request received');
+    expect(messages.pushTitle).toBe('Appointment requested');
+    expect(messages.text).not.toContain('has been scheduled');
+    expect(
+      buildIdempotencyKey({
+        appointmentId: 'appt-1',
+        kind: 'CREATED',
+        channel: 'PUSH',
+        eventMarker: 'requested',
+      }),
+    ).not.toBe(
+      buildIdempotencyKey({
+        appointmentId: 'appt-1',
+        kind: 'CREATED',
+        channel: 'PUSH',
+        eventMarker: 'confirmed',
+      }),
+    );
+  });
+
   it('builds idempotency keys for day-of reminders', () => {
     expect(
       buildIdempotencyKey({

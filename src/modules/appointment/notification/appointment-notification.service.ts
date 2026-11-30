@@ -19,6 +19,7 @@ import {
 } from './appointment-notification.types';
 import { ChannelSendResult } from '../../../common/types/channel-send-result';
 import {
+  AppointmentNoticePhase,
   buildAppointmentMessages,
   buildIdempotencyKey,
   formatPatientName,
@@ -77,6 +78,23 @@ export class AppointmentNotificationService {
   async notifyCreated(appointmentId: string): Promise<void> {
     await this.dispatchForAppointment(appointmentId, 'CREATED', {
       eventMarker: 'created',
+      phase: 'confirmed',
+    });
+  }
+
+  /** Patient submitted a request. Does not say the visit is confirmed. */
+  async notifyRequested(appointmentId: string): Promise<void> {
+    await this.dispatchForAppointment(appointmentId, 'CREATED', {
+      eventMarker: 'requested',
+      phase: 'requested',
+    });
+  }
+
+  /** Medical records assigned a doctor. Separate idempotency key from the request notice. */
+  async notifyConfirmed(appointmentId: string): Promise<void> {
+    await this.dispatchForAppointment(appointmentId, 'CREATED', {
+      eventMarker: 'confirmed',
+      phase: 'confirmed',
     });
   }
 
@@ -173,7 +191,12 @@ export class AppointmentNotificationService {
   private async dispatchForAppointment(
     appointmentId: string,
     kind: AppointmentNotificationKind,
-    options: { eventMarker?: string; previousDate?: Date; dateBucket?: string },
+    options: {
+      eventMarker?: string;
+      previousDate?: Date;
+      dateBucket?: string;
+      phase?: AppointmentNoticePhase;
+    },
   ): Promise<void> {
     const appointment = await this.prisma.appointment.findUnique({
       where: { id: appointmentId },
@@ -225,7 +248,12 @@ export class AppointmentNotificationService {
   private async dispatchForContext(
     ctx: AppointmentNotificationContext,
     kind: AppointmentNotificationKind,
-    options: { eventMarker?: string; previousDate?: Date; dateBucket?: string },
+    options: {
+      eventMarker?: string;
+      previousDate?: Date;
+      dateBucket?: string;
+      phase?: AppointmentNoticePhase;
+    },
   ): Promise<PersistedNotificationAttempt[]> {
     const messages = buildAppointmentMessages({
       kind,
@@ -233,6 +261,7 @@ export class AppointmentNotificationService {
       appointmentDate: ctx.appointmentDate,
       previousDate: options.previousDate ?? ctx.previousDate,
       hospitalName: this.hospitalName(),
+      phase: options.phase,
     });
 
     const channels: Array<{
@@ -306,7 +335,7 @@ export class AppointmentNotificationService {
       }
     }
 
-    if (kind === 'CREATED') {
+    if (kind === 'CREATED' && options.phase !== 'requested') {
       try {
         await this.whatsappService.sendAppointmentScheduled(
           ctx.phoneNumber ?? '',

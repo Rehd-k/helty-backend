@@ -71,6 +71,20 @@ export function rawStatusesForPortal(
   }
 }
 
+const HOSPITAL_TIMEZONE =
+  process.env.APPOINTMENT_REMINDER_TIMEZONE?.trim() || 'Africa/Lagos';
+
+/** Start of the hospital calendar day. A visit dated today still counts after morning. */
+export function startOfHospitalDay(now: Date): Date {
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: HOSPITAL_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  return new Date(`${day}T00:00:00.000+01:00`);
+}
+
 export function buildAppointmentFilterWhere(
   patientId: string,
   filter: AppointmentListFilter,
@@ -82,13 +96,9 @@ export function buildAppointmentFilterWhere(
     case APPOINTMENT_LIST_FILTER.UPCOMING:
       return {
         ...base,
-        date: { gte: now },
+        date: { gte: startOfHospitalDay(now) },
         status: {
-          in: [
-            ...RAW_CONFIRMED_STATUSES,
-            ...RAW_PENDING_STATUSES,
-            ...RAW_REQUESTED_STATUSES,
-          ],
+          in: [...RAW_CONFIRMED_STATUSES],
         },
       };
     case APPOINTMENT_LIST_FILTER.PAST:

@@ -11,6 +11,7 @@ import {
   APPOINTMENT_LIST_FILTER,
   PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV,
   PORTAL_APPOINTMENT_STATUS,
+  PORTAL_SYSTEM_STAFF_CODE,
 } from './patient-appointments.constants';
 import { PatientAppointmentsService } from './patient-appointments.service';
 
@@ -29,6 +30,8 @@ describe('PatientAppointmentsService', () => {
     staff: {
       findMany: jest.fn(),
       findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      create: jest.fn(),
     },
     consultingRoom: {
       findFirst: jest.fn(),
@@ -37,6 +40,8 @@ describe('PatientAppointmentsService', () => {
 
   const notificationService = {
     notifyCreated: jest.fn(),
+    notifyRequested: jest.fn(),
+    notifyConfirmed: jest.fn(),
     notifyRescheduled: jest.fn(),
     notifyCancelled: jest.fn(),
   };
@@ -89,6 +94,7 @@ describe('PatientAppointmentsService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env[PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV] = 'system-staff-1';
+    prisma.staff.findUnique.mockResolvedValue({ id: 'system-staff-1' });
   });
 
   describe('getDashboard', () => {
@@ -180,6 +186,7 @@ describe('PatientAppointmentsService', () => {
     });
 
     it('creates a REQUESTED appointment without a doctor', async () => {
+      prisma.staff.findUnique.mockResolvedValue({ id: 'system-staff-1' });
       prisma.appointment.create.mockResolvedValue({
         ...appointmentRow,
         staff: null,
@@ -211,7 +218,44 @@ describe('PatientAppointmentsService', () => {
       expect(result.status).toBe(PORTAL_APPOINTMENT_STATUS.REQUESTED);
       expect(result.specialty).toBe(MedicalSpecialty.CARDIOLOGY);
       expect(result.visitType).toBe(AppointmentVisitType.TELEMEDICINE);
-      expect(notificationService.notifyCreated).toHaveBeenCalledWith('appt-1');
+      expect(notificationService.notifyRequested).toHaveBeenCalledWith('appt-1');
+      expect(notificationService.notifyCreated).not.toHaveBeenCalled();
+    });
+
+    it('creates portal staff when the env id is missing', async () => {
+      delete process.env[PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV];
+      prisma.staff.findUnique.mockResolvedValue(null);
+      prisma.staff.create.mockResolvedValue({ id: 'created-portal-staff' });
+      prisma.appointment.create.mockResolvedValue({
+        ...appointmentRow,
+        staff: null,
+        staffId: null,
+        status: PORTAL_APPOINTMENT_STATUS.REQUESTED,
+      });
+
+      await service.createAppointment(patientUser, {
+        date: '2099-06-15',
+        specialty: MedicalSpecialty.CARDIOLOGY,
+        visitType: AppointmentVisitType.IN_PERSON,
+      });
+
+      expect(prisma.staff.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            staffId: PORTAL_SYSTEM_STAFF_CODE,
+            isActive: false,
+            accountType: AccountType.ICT,
+          }),
+        }),
+      );
+      expect(prisma.appointment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            createdById: 'created-portal-staff',
+            status: PORTAL_APPOINTMENT_STATUS.REQUESTED,
+          }),
+        }),
+      );
     });
   });
 

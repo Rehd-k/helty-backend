@@ -10,6 +10,7 @@
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "seed:db": "npx prisma db seed",
+    "staff:create-super-admin": "npx ts-node ./prisma/create-super-admin.ts",
     "seed:diagnostics": "npx ts-node ./prisma/seed-diagnostics.ts",
     "seed:icd10": "npx ts-node ./prisma/seed-icd10.ts",
     "seed:purchase-items": "npx ts-node ./prisma/seed-purchase-items.ts",

@@ -58,6 +58,9 @@ export const SLOT_DURATION_MINUTES = 30;
 
 export const PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV = 'PATIENT_PORTAL_SYSTEM_STAFF_ID';
 
+/** Stable staffId for the inactive account that owns portal-created rows. */
+export const PORTAL_SYSTEM_STAFF_CODE = 'PATIENT-PORTAL';
+
 export const APPOINTMENT_INCLUDE = {
   staff: {
     select: {

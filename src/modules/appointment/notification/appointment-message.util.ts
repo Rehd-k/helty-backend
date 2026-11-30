@@ -66,15 +66,32 @@ export function buildIdempotencyKey(params: {
   return parts.join(':');
 }
 
+export type AppointmentNoticePhase = 'requested' | 'confirmed';
+
 export function buildAppointmentMessages(params: {
   kind: AppointmentNotificationKind;
   patientName: string;
   appointmentDate: Date;
   previousDate?: Date;
   hospitalName: string;
+  phase?: AppointmentNoticePhase;
 }): { subject: string; text: string; sms: string; pushTitle: string; pushBody: string } {
   const when = formatAppointmentDateTime(params.appointmentDate);
   const name = params.patientName.trim() || 'Patient';
+
+  if (params.kind === 'CREATED' && params.phase === 'requested') {
+    return {
+      subject: `Appointment request received – ${params.hospitalName}`,
+      text:
+        `Dear ${name},\n\n` +
+        `We received your appointment request at ${params.hospitalName} for ${when}.\n\n` +
+        `Medical records will review it and confirm a doctor. You can follow the request in the app until it is approved.\n\n` +
+        `Thank you.`,
+      sms: `${params.hospitalName}: We received your appointment request for ${when}. Medical records will confirm it.`,
+      pushTitle: 'Appointment requested',
+      pushBody: `Your request for ${when} is with medical records.`,
+    };
+  }
 
   switch (params.kind) {
     case 'CREATED':

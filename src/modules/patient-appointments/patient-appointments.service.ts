@@ -1,13 +1,14 @@
+import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { join } from 'path';
 import {
   BadRequestException,
   ConflictException,
   Injectable,
-  InternalServerErrorException,
   Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { AccountType } from '@prisma/client';
+import { AccountType, StaffRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CLINICAL_SPECIALTY_CATALOG } from '../clinical-specialty/clinical-specialty-catalog';
 import { AppointmentNotificationService } from '../appointment/notification/appointment-notification.service';
@@ -22,6 +23,7 @@ import {
   APPOINTMENT_LIST_FILTER,
   PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV,
   PORTAL_APPOINTMENT_STATUS,
+  PORTAL_SYSTEM_STAFF_CODE,
   RAW_CANCELLED_STATUSES,
 } from './patient-appointments.constants';
 import {
@@ -66,6 +68,7 @@ const ENCOUNTER_HISTORY_INCLUDE = {
 @Injectable()
 export class PatientAppointmentsService {
   private readonly logger = new Logger(PatientAppointmentsService.name);
+  private cachedSystemStaffId: { key: string; id: string } | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -85,19 +88,11 @@ export class PatientAppointmentsService {
     const now = new Date();
 
     if (filter === APPOINTMENT_LIST_FILTER.UPCOMING) {
-      const [upcoming, consultationHistory] = await Promise.all([
-        this.prisma.appointment.findMany({
-          where: buildAppointmentFilterWhere(subjectPatientId, filter, now),
-          orderBy: { date: 'asc' },
-          include: APPOINTMENT_INCLUDE,
-        }),
-        this.prisma.encounter.findMany({
-          where: { patientId: subjectPatientId, status: 'COMPLETED' },
-          orderBy: { startTime: 'desc' },
-          take: 2,
-          include: ENCOUNTER_HISTORY_INCLUDE,
-        }),
-      ]);
+      const upcoming = await this.prisma.appointment.findMany({
+        where: buildAppointmentFilterWhere(subjectPatientId, filter, now),
+        orderBy: { date: 'asc' },
+        include: APPOINTMENT_INCLUDE,
+      });
 
       const summaries = upcoming.map((row) =>
         toAppointmentSummaryDto(row, now),
@@ -107,7 +102,7 @@ export class PatientAppointmentsService {
       return {
         nextAppointment: nextAppointment ?? null,
         upcomingAppointments: rest,
-        consultationHistory: consultationHistory.map(toConsultationHistoryDto),
+        consultationHistory: await this.loadConsultationHistory(subjectPatientId),
         subjectPatientId,
       };
     }
@@ -239,7 +234,7 @@ export class PatientAppointmentsService {
       throw new UnprocessableEntityException('date must be today or in the future.');
     }
 
-    const createdById = this.getSystemStaffId();
+    const createdById = await this.resolveSystemStaffId();
 
     const appointment = await this.prisma.appointment.create({
       data: {
@@ -257,7 +252,7 @@ export class PatientAppointmentsService {
     });
 
     await this.safeNotify(() =>
-      this.notificationService.notifyCreated(appointment.id),
+      this.notificationService.notifyRequested(appointment.id),
     );
 
     return toAppointmentDetailDto(appointment);
@@ -312,7 +307,7 @@ export class PatientAppointmentsService {
       data: {
         ...(dto.scheduledAt ? { date: nextDate } : {}),
         ...(dto.reason !== undefined ? { reason: dto.reason } : {}),
-        updatedById: this.getSystemStaffId(),
+        updatedById: await this.resolveSystemStaffId(),
       },
       include: APPOINTMENT_INCLUDE,
     });
@@ -340,7 +335,7 @@ export class PatientAppointmentsService {
       where: { id },
       data: {
         status: PORTAL_APPOINTMENT_STATUS.CANCELLED,
-        updatedById: this.getSystemStaffId(),
+        updatedById: await this.resolveSystemStaffId(),
       },
     });
 
@@ -382,14 +377,130 @@ export class PatientAppointmentsService {
     }
   }
 
-  private getSystemStaffId(): string {
-    const staffId = process.env[PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV]?.trim();
-    if (!staffId) {
-      throw new InternalServerErrorException(
-        `${PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV} is not configured.`,
+  private async loadConsultationHistory(patientId: string) {
+    try {
+      const rows = await this.prisma.encounter.findMany({
+        where: { patientId, status: 'COMPLETED' },
+        orderBy: { startTime: 'desc' },
+        take: 2,
+        include: ENCOUNTER_HISTORY_INCLUDE,
+      });
+      const items = [];
+      for (const row of rows) {
+        try {
+          items.push(toConsultationHistoryDto(row));
+        } catch (err) {
+          this.logger.warn(
+            `Skipping consultation history ${row.id}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
+      return items;
+    } catch (err) {
+      this.logger.warn(
+        `Consultation history unavailable for patient ${patientId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return [];
+    }
+  }
+
+  /**
+   * Staff id stored as createdBy/updatedBy on portal writes.
+   * Uses PATIENT_PORTAL_SYSTEM_STAFF_ID when that row exists, otherwise
+   * finds or creates the inactive PATIENT-PORTAL staff and remembers its id.
+   */
+  private async resolveSystemStaffId(): Promise<string> {
+    const configured = process.env[PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV]?.trim() ?? '';
+    if (this.cachedSystemStaffId?.key === configured && this.cachedSystemStaffId.id) {
+      return this.cachedSystemStaffId.id;
+    }
+
+    if (configured) {
+      try {
+        const existing = await this.prisma.staff.findUnique({
+          where: { id: configured },
+          select: { id: true },
+        });
+        if (existing) {
+          this.cachedSystemStaffId = { key: configured, id: existing.id };
+          return existing.id;
+        }
+        this.logger.warn(
+          `${PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV} does not match a staff row. Using ${PORTAL_SYSTEM_STAFF_CODE}.`,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `Could not read ${PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
+
+    const byCode = await this.prisma.staff.findUnique({
+      where: { staffId: PORTAL_SYSTEM_STAFF_CODE },
+      select: { id: true },
+    });
+    const id = byCode?.id ?? (await this.createPortalSystemStaff());
+    this.persistSystemStaffId(id);
+    const remembered =
+      process.env[PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV]?.trim() || id;
+    this.cachedSystemStaffId = { key: remembered, id };
+    return id;
+  }
+
+  private async createPortalSystemStaff(): Promise<string> {
+    try {
+      const created = await this.prisma.staff.create({
+        data: {
+          staffId: PORTAL_SYSTEM_STAFF_CODE,
+          firstName: 'Patient',
+          lastName: 'Portal',
+          accountType: AccountType.ICT,
+          staffRole: StaffRole.ICT_STAFF,
+          isActive: false,
+        },
+        select: { id: true },
+      });
+      return created.id;
+    } catch (err) {
+      const existing = await this.prisma.staff.findUnique({
+        where: { staffId: PORTAL_SYSTEM_STAFF_CODE },
+        select: { id: true },
+      });
+      if (existing) return existing.id;
+      throw err;
+    }
+  }
+
+  private persistSystemStaffId(id: string): void {
+    process.env[PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV] = id;
+    if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) {
+      return;
+    }
+    try {
+      const envPath = join(process.cwd(), '.env');
+      if (!existsSync(envPath)) return;
+      const raw = readFileSync(envPath, 'utf8');
+      const line = `${PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV}=${id}`;
+      const pattern = /^PATIENT_PORTAL_SYSTEM_STAFF_ID=.*$/m;
+      const next = pattern.test(raw)
+        ? raw.replace(pattern, line)
+        : `${raw.trimEnd()}\n${line}\n`;
+      if (next !== raw) {
+        writeFileSync(envPath, next);
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Could not store ${PATIENT_PORTAL_SYSTEM_STAFF_ID_ENV}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
       );
     }
-    return staffId;
   }
 
   private async getDoctorBookedSlots(

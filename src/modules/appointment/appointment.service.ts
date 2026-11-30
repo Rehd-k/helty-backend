@@ -287,7 +287,7 @@ export class AppointmentService {
     });
 
     await this.safeNotify(() =>
-      this.notificationService.notifyCreated(appointment.id),
+      this.notificationService.notifyConfirmed(appointment.id),
     );
 
     return appointment;
