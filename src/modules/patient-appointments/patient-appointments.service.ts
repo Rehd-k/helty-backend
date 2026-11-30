@@ -40,6 +40,7 @@ import {
   toBookingDoctorDto,
   toConsultationHistoryDto,
 } from './patient-appointments.util';
+import { ConsultationHistoryItemDto } from './dto/appointment-response.dto';
 import { AvailabilityQueryDto, ListDoctorsQueryDto } from './dto/booking-query.dto';
 import { CreatePatientAppointmentDto } from './dto/create-appointment.dto';
 import {
@@ -385,7 +386,7 @@ export class PatientAppointmentsService {
         take: 2,
         include: ENCOUNTER_HISTORY_INCLUDE,
       });
-      const items = [];
+      const items: ConsultationHistoryItemDto[] = [];
       for (const row of rows) {
         try {
           items.push(toConsultationHistoryDto(row));
