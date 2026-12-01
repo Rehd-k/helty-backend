@@ -45,7 +45,7 @@ export class DbBackupController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
-    summary: 'Create a database backup now (SUPER_ADMIN)',
+    summary: 'Create a database and uploads backup now (SUPER_ADMIN)',
   })
   async create(@Req() req: { user?: JwtUser }) {
     assertSuperAdminOnly(req.user);

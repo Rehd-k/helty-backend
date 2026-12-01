@@ -3,6 +3,14 @@ import { HOSPITAL_TIMEZONE } from '../../../common/utils/datetime';
 
 export const DB_BACKUP_DIR = join(process.cwd(), 'uploads', 'db-backups');
 
+/** Dated backup archives produced by the app. Legacy `.json` / `.json.gz` still match. */
+export const BACKUP_FILENAME_RE =
+  /^backup-[\w.-]+\.(?:tar(?:\.gz)?|json(?:\.gz)?)$/i;
+
+export function isBackupFilename(filename: string): boolean {
+  return BACKUP_FILENAME_RE.test(filename);
+}
+
 /** Hospital-local calendar parts for filenames. */
 export function hospitalLocalParts(date = new Date()): {
   date: string;
@@ -31,12 +39,12 @@ export function hospitalLocalParts(date = new Date()): {
 
 export function scheduledBackupFilename(date = new Date()): string {
   const { date: d } = hospitalLocalParts(date);
-  return `backup-${d}.json.gz`;
+  return `backup-${d}.tar`;
 }
 
 export function manualBackupFilename(date = new Date()): string {
   const { date: d, time } = hospitalLocalParts(date);
-  return `backup-${d}-${time}.json.gz`;
+  return `backup-${d}-${time}.tar`;
 }
 
 export function backupFilePath(filename: string): string {

@@ -578,7 +578,14 @@ export class PatientVitalsService {
 
       ...(patientId ? { patientId } : {}),
 
-      ...(encounterId ? { encounterId } : {}),
+      ...(encounterId
+        ? {
+            OR: [
+              { encounterId },
+              { invoice: { is: { encounterId } } },
+            ],
+          }
+        : {}),
 
     };
 

@@ -16,7 +16,10 @@ export class AccountsWalletsService {
       where: { balance: { gt: 0 } },
       include: {
         patient: {
-          select: patientNameFieldsSelect,
+          select: {
+            ...patientNameFieldsSelect,
+            phoneNumber: true,
+          },
         },
         transactions: {
           orderBy: { createdAt: 'desc' },
@@ -40,6 +43,8 @@ export class AccountsWalletsService {
       activeWallets,
       rows: wallets.map((w) => ({
         patientId: w.patientId,
+        chartNumber: w.patient.patientId,
+        phoneNumber: w.patient.phoneNumber,
         ...toPatientNameWithLegacyKey(w.patient, 'patientName'),
         balance: toNumber(w.balance),
         lastTransactionAt:

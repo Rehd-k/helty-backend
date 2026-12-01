@@ -1,9 +1,10 @@
 /**
- * Restores backup JSON produced by backup.ts. Preserves explicit primary keys and FK scalars.
+ * Restores a backup produced by backup.ts. Preserves explicit primary keys and FK scalars.
  * Usage: `npx ts-node ./prisma/backup-restore/restore.ts` or `npm run db:restore`
  * Options: `--file=path`, env `BACKUP_FILE`, `--continue-on-error`, env `RESTORE_BATCH_SIZE`, `SYNC_SEQUENCES=1`.
  * Env `RESTORE_PG_DEFER_FK=0` disables PostgreSQL `session_replication_role = replica` (stricter FK order; fails on self-FKs / cycles).
- * Accepts plain `.json` or gzip-compressed `.json.gz` / `.gz` backups.
+ * Accepts a `.tar` / `.tar.gz` bundle (database + uploaded files) or a legacy `.json` / `.json.gz` database dump.
+ * Bundles write `uploads/...` back to the uploads directory after the database restore succeeds.
  */
 import 'dotenv/config';
 import { readFileSync } from 'fs';
@@ -15,6 +16,11 @@ import { computeInsertOrder } from './lib/insert-order';
 import { parseBackupJson } from './lib/json-prisma';
 import { runBatchedRestore } from './lib/restore-runner';
 import { syncPostgresSequences } from './lib/sequence-sync';
+import {
+  consumeBackupBundle,
+  defaultUploadsRoot,
+  isBackupBundlePath,
+} from '../../src/modules/db-backup/lib/backup-bundle';
 
 function parseCli(): { filePath: string; continueOnError: boolean } {
   let filePath = process.env.BACKUP_FILE ?? 'backup.json';
@@ -53,22 +59,22 @@ function extractTables(parsed: Record<string, unknown>): Record<string, unknown[
   return tables;
 }
 
-export async function runRestoreCli(): Promise<void> {
-  const { filePath, continueOnError } = parseCli();
-  const raw = readBackupRaw(filePath);
+async function restoreDatabase(
+  prisma: PrismaClient,
+  raw: string,
+  continueOnError: boolean,
+): Promise<void> {
   const parsed = parseBackupJson(raw) as Record<string, unknown>;
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('Backup file must contain a JSON object.');
   }
 
   const backupTables = extractTables(parsed);
-  const prisma = createScriptPrismaClient();
-  await prisma.$connect();
 
   const batchSize = Math.max(1, parseInt(process.env.RESTORE_BATCH_SIZE ?? '500', 10) || 500);
   const longTx = { maxWait: 60_000, timeout: 3_600_000 };
 
-  try {
+  {
     const datamodel = await loadDatamodel();
     const models = filterWritableModels(datamodel, prisma);
     const modelsByName = new Map(models.map((m) => [m.name, m]));
@@ -124,6 +130,26 @@ export async function runRestoreCli(): Promise<void> {
       console.log('SYNC_SEQUENCES=1 — syncing PostgreSQL sequences for autoincrement IDs…');
       await syncPostgresSequences(prisma, models);
     }
+  }
+}
+
+export async function runRestoreCli(): Promise<void> {
+  const { filePath, continueOnError } = parseCli();
+  const prisma = createScriptPrismaClient();
+  await prisma.$connect();
+
+  try {
+    if (isBackupBundlePath(filePath)) {
+      const { filesRestored } = await consumeBackupBundle(filePath, (raw) =>
+        restoreDatabase(prisma, raw, continueOnError),
+      );
+      console.log(
+        `Restored ${filesRestored} uploaded file(s) to ${defaultUploadsRoot()}`,
+      );
+      return;
+    }
+
+    await restoreDatabase(prisma, readBackupRaw(filePath), continueOnError);
   } finally {
     await prisma.$disconnect();
   }

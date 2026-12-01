@@ -8,14 +8,15 @@ import {
 import { createReadStream, existsSync, readdirSync, statSync } from 'fs';
 import { basename, join, relative, resolve, sep } from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
+import { writeBackupBundle } from './lib/backup-bundle';
 import {
   DB_BACKUP_DIR,
   backupFilePath,
+  isBackupFilename,
   manualBackupFilename,
   scheduledBackupFilename,
 } from './lib/backup-paths';
 import { createBackupPayload } from './lib/create-backup-payload';
-import { writeBackupFile } from './lib/write-backup-file';
 
 export type DbBackupSource = 'scheduled' | 'manual';
 
@@ -23,15 +24,27 @@ export type DbBackupInfo = {
   filename: string;
   sizeBytes: number;
   createdAt: string;
+  fileCount?: number;
+  totalRows?: number;
 };
 
 @Injectable()
 export class DbBackupService {
   private readonly logger = new Logger(DbBackupService.name);
+  private backupQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async createBackup(source: DbBackupSource): Promise<DbBackupInfo> {
+  createBackup(source: DbBackupSource): Promise<DbBackupInfo> {
+    const run = this.backupQueue.then(() => this.writeBackup(source));
+    this.backupQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async writeBackup(source: DbBackupSource): Promise<DbBackupInfo> {
     const filename =
       source === 'scheduled'
         ? scheduledBackupFilename()
@@ -40,13 +53,13 @@ export class DbBackupService {
 
     this.logger.log(`Starting ${source} DB backup → ${filename}`);
     const { payload, totalRows } = await createBackupPayload(this.prisma);
-    const { sizeBytes } = writeBackupFile(outPath, payload);
+    const { sizeBytes, fileCount } = await writeBackupBundle(outPath, payload);
     this.logger.log(
-      `${source} DB backup finished: ${filename} (${totalRows} rows, ${sizeBytes} bytes)`,
+      `${source} DB backup finished: ${filename} (${totalRows} rows, ${fileCount} uploaded files, ${sizeBytes} bytes)`,
     );
 
     const createdAt = new Date(statSync(outPath).mtimeMs).toISOString();
-    return { filename, sizeBytes, createdAt };
+    return { filename, sizeBytes, createdAt, fileCount, totalRows };
   }
 
   listBackups(): DbBackupInfo[] {
@@ -54,7 +67,7 @@ export class DbBackupService {
       return [];
     }
     return readdirSync(DB_BACKUP_DIR)
-      .filter((name) => name.endsWith('.json.gz') || name.endsWith('.json'))
+      .filter((name) => isBackupFilename(name))
       .map((filename) => {
         const full = join(DB_BACKUP_DIR, filename);
         const st = statSync(full);
@@ -73,9 +86,7 @@ export class DbBackupService {
       throw new NotFoundException(`Backup not found: ${filename}`);
     }
     const stream = createReadStream(safe);
-    const contentType = safe.toLowerCase().endsWith('.gz')
-      ? 'application/gzip'
-      : 'application/json';
+    const contentType = backupContentType(safe);
     return new StreamableFile(stream, {
       type: contentType,
       disposition: `attachment; filename="${basename(safe)}"`,
@@ -84,11 +95,7 @@ export class DbBackupService {
 
   private resolveSafeBackupPath(filename: string): string {
     const base = basename(filename);
-    if (
-      base !== filename ||
-      base.includes('..') ||
-      !/^backup-[\w.-]+\.json(\.gz)?$/i.test(base)
-    ) {
+    if (base !== filename || base.includes('..') || !isBackupFilename(base)) {
       throw new BadRequestException('Invalid backup filename');
     }
     const full = resolve(backupFilePath(base));
@@ -99,4 +106,13 @@ export class DbBackupService {
     }
     return full;
   }
+}
+
+function backupContentType(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.tar.gz') || lower.endsWith('.json.gz')) {
+    return 'application/gzip';
+  }
+  if (lower.endsWith('.tar')) return 'application/x-tar';
+  return 'application/json';
 }
