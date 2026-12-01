@@ -19,6 +19,7 @@ import {
   'CMD',
   'CMAC',
   'SUPER_ADMIN',
+  'AUDIT',
 )
 export class BillingAnalyticsController {
   constructor(private readonly billingAnalytics: BillingAnalyticsService) {}

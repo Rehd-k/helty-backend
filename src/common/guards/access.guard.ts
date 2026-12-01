@@ -19,6 +19,36 @@ type JwtUser = {
   role?: string;
 };
 
+/** Stock, purchasing, and billing records an auditor may read but not change. */
+const AUDIT_VIEW_ONLY_PREFIXES = [
+  '/pharmacy',
+  '/store',
+  '/purchases',
+  '/invoices',
+  '/billing',
+  '/hospital-assets',
+];
+
+export function isAuditDepartmentUser(user: JwtUser): boolean {
+  const accountType = (user.accountType ?? '').toUpperCase();
+  const staffRole = (user.staffRole ?? '').toUpperCase();
+  return (
+    accountType === 'AUDIT' ||
+    staffRole === 'AUDITOR' ||
+    staffRole === 'AUDIT_HEAD'
+  );
+}
+
+/** Auditors review operational stock and billing. They do not post changes there. */
+export function auditDepartmentMayWrite(method: string, path: string): boolean {
+  const verb = method.toUpperCase();
+  if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return true;
+  const clean = path.split('?')[0];
+  return !AUDIT_VIEW_ONLY_PREFIXES.some(
+    (prefix) => clean === prefix || clean.startsWith(`${prefix}/`),
+  );
+}
+
 /** Trainee / ward physician roles (legacy "INPATIENT_DOCTOR" token). */
 const PHYSICIAN_TRAINEE_ROLES = new Set([
   'RESIDENT',
@@ -134,9 +164,22 @@ export class AccessGuard implements CanActivate {
       this.reflector.get<boolean>(IS_PUBLIC_KEY, context.getClass());
     if (isPublic) return true;
 
-    const user = context.switchToHttp().getRequest().user as JwtUser;
+    const req = context.switchToHttp().getRequest();
+    const user = req.user as JwtUser;
     if (!user) {
       throw new UnauthorizedException();
+    }
+
+    if (
+      isAuditDepartmentUser(user) &&
+      !auditDepartmentMayWrite(
+        String(req.method ?? 'GET'),
+        String(req.originalUrl ?? req.url ?? ''),
+      )
+    ) {
+      throw new ForbiddenException(
+        'The audit department can review these records but cannot change them.',
+      );
     }
 
     // A waiting-room display token can only call routes marked AllowDisplay.

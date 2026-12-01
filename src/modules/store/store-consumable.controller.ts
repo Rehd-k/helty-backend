@@ -25,7 +25,7 @@ import { ConsumableAnalyticsQueryDto } from './dto/consumable-analytics-query.dt
 @ApiTags('Store — Consumables')
 @Controller('store/consumables')
 @UseGuards(JwtAuthGuard, AccessGuard)
-@AccountTypes('STORE', 'SUPER_ADMIN', 'HEAD_OF_STORE', 'STOREKEEPER')
+@AccountTypes('STORE', 'SUPER_ADMIN', 'HEAD_OF_STORE', 'STOREKEEPER', 'AUDIT')
 export class StoreConsumableController {
   constructor(
     private readonly consumables: StoreConsumableService,

@@ -151,6 +151,7 @@ export class InvoiceController {
     'CMD',
     'CMAC',
     'SUPER_ADMIN',
+    'AUDIT',
   )
   @ApiOperation({
     summary: 'List all invoice payments (cashier/head of accounts view)',

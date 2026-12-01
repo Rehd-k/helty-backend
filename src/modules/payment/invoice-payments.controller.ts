@@ -41,6 +41,7 @@ import {
   'CMD',
   'CMAC',
   'SUPER_ADMIN',
+  'AUDIT',
 )
 export class InvoicePaymentsController {
   constructor(private readonly paymentService: PaymentService) {}

@@ -50,6 +50,7 @@ describe('InvoiceCoverageService', () => {
     const invoiceService: any = {
       recalculateInvoiceTotals: jest.fn().mockResolvedValue({ status: InvoiceStatus.PAID }),
       handleInvoiceFullyPaid: jest.fn().mockResolvedValue(undefined),
+      consolidateOpenInvoicesIntoLatest: jest.fn().mockResolvedValue('inv-1'),
       findOne: jest.fn().mockResolvedValue({ id: 'inv-1' }),
     };
 
@@ -117,6 +118,7 @@ describe('InvoiceCoverageService', () => {
         .fn()
         .mockResolvedValue({ status: InvoiceStatus.PARTIALLY_PAID }),
       handleInvoiceFullyPaid: jest.fn().mockResolvedValue(undefined),
+      consolidateOpenInvoicesIntoLatest: jest.fn().mockResolvedValue('inv-1'),
       findOne: jest.fn().mockResolvedValue({ id: 'inv-1' }),
     };
 
@@ -277,6 +279,7 @@ describe('InvoiceCoverageService', () => {
         .fn()
         .mockResolvedValue({ status: InvoiceStatus.PARTIALLY_PAID }),
       handleInvoiceFullyPaid: jest.fn().mockResolvedValue(undefined),
+      consolidateOpenInvoicesIntoLatest: jest.fn().mockResolvedValue('inv-1'),
       findOne: jest.fn().mockResolvedValue({ id: 'inv-1' }),
     };
 
@@ -309,32 +312,64 @@ describe('InvoiceCoverageService', () => {
     );
   });
 
-  it('rejects a second active HMO coverage on the same invoice', async () => {
+  it('updates an existing applied HMO coverage to the current percent', async () => {
     const tx: any = {
       invoice: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'inv-1',
           status: InvoiceStatus.PENDING,
-          totalAmount: new Prisma.Decimal(100),
+          totalAmount: new Prisma.Decimal(200),
           amountPaid: new Prisma.Decimal(0),
           patientId: 'pat-1',
         }),
       },
-      invoiceCoverage: {
-        findFirst: jest.fn().mockResolvedValue({ id: 'cov-active' }),
+      patient: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'pat-1', hmoId: 'hmo-1' }),
       },
+      hmo: {
+        findUnique: jest.fn().mockResolvedValue({ defaultCoveragePercent: new Prisma.Decimal(40) }),
+      },
+      invoiceCoverage: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'cov-active',
+          status: InvoiceCoverageStatus.APPLIED,
+          amount: new Prisma.Decimal(100),
+        }),
+        aggregate: jest.fn().mockResolvedValue({
+          _sum: { amount: new Prisma.Decimal(100) },
+        }),
+        update: jest.fn().mockResolvedValue({ id: 'cov-active' }),
+      },
+      invoiceAuditLog: { create: jest.fn() },
     };
     const prisma: any = { $transaction: (cb: any) => cb(tx) };
-    const invoiceService: any = { findOne: jest.fn() };
+    const invoiceService: any = {
+      consolidateOpenInvoicesIntoLatest: jest.fn().mockResolvedValue('inv-1'),
+      recalculateInvoiceTotals: jest
+        .fn()
+        .mockResolvedValue({ status: InvoiceStatus.PARTIALLY_PAID }),
+      handleInvoiceFullyPaid: jest.fn().mockResolvedValue(undefined),
+      findOne: jest.fn().mockResolvedValue({ id: 'inv-1' }),
+    };
     const service = createService(prisma, invoiceService);
 
-    await expect(
-      service.applyHmoCoverage(
-        'inv-1',
-        { scope: InvoiceCoverageScope.INVOICE },
-        'staff-1',
-      ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await service.applyHmoCoverage(
+      'inv-1',
+      { scope: InvoiceCoverageScope.INVOICE, percentOverride: 40 },
+      'staff-1',
+    );
+
+    expect(tx.invoiceCoverage.create).toBeUndefined();
+    expect(tx.invoiceCoverage.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'cov-active' },
+        data: expect.objectContaining({
+          value: new Prisma.Decimal(40),
+          amount: new Prisma.Decimal(80),
+          hmoId: 'hmo-1',
+        }),
+      }),
+    );
   });
 
   it('reverses HMO coverage within 24h even when the invoice is PAID', async () => {

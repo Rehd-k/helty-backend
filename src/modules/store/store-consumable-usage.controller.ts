@@ -69,6 +69,7 @@ export class StoreConsumableUsageController {
     ...NURSING_ACCESS,
     'PHYSICIAN',
     'CONSULTANT',
+    'AUDIT',
   )
   history(@Query() query: ListConsumableHistoryQueryDto) {
     return this.usage.listHistory(query);

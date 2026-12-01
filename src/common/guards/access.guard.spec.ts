@@ -1,4 +1,7 @@
-import { accountTypeTokenMatches } from './access.guard';
+import {
+  accountTypeTokenMatches,
+  auditDepartmentMayWrite,
+} from './access.guard';
 
 describe('accountTypeTokenMatches department heads', () => {
   it('lets FRONT_DESK_HEAD through FRONTDESK and FRONT_DESK tokens', () => {
@@ -44,5 +47,32 @@ describe('accountTypeTokenMatches department heads', () => {
         staffRole: 'JANITOR_HEAD',
       }),
     ).toBe(true);
+  });
+});
+
+describe('audit department write rule', () => {
+  it('allows stock and billing reads', () => {
+    expect(auditDepartmentMayWrite('GET', '/pharmacy/drugs')).toBe(true);
+    expect(auditDepartmentMayWrite('GET', '/store/stock')).toBe(true);
+    expect(auditDepartmentMayWrite('GET', '/purchases/items')).toBe(true);
+    expect(auditDepartmentMayWrite('GET', '/invoices/payments')).toBe(true);
+  });
+
+  it('blocks stock and billing changes', () => {
+    expect(auditDepartmentMayWrite('POST', '/pharmacy/drugs')).toBe(false);
+    expect(auditDepartmentMayWrite('POST', '/store/movements/issue')).toBe(
+      false,
+    );
+    expect(auditDepartmentMayWrite('PATCH', '/purchases/items/1')).toBe(false);
+    expect(auditDepartmentMayWrite('POST', '/invoices/1/payments')).toBe(
+      false,
+    );
+    expect(auditDepartmentMayWrite('POST', '/hospital-assets')).toBe(false);
+  });
+
+  it('still allows the audit department to manage its own roster', () => {
+    expect(auditDepartmentMayWrite('POST', '/department-head/rosters')).toBe(
+      true,
+    );
   });
 });

@@ -166,27 +166,35 @@ export class InvoiceCoverageService {
   }
 
   async applyHmoCoverage(invoiceId: string, dto: ApplyHmoCoverageDto, staffId: string) {
+    let targetInvoiceId = invoiceId;
     await this.prisma.$transaction(async (tx) => {
-      const invoice = await this.assertInvoiceOpen(tx, invoiceId);
+      const requested = await this.assertInvoiceOpen(tx, invoiceId);
       if (dto.scope === InvoiceCoverageScope.ITEM) {
         throw new BadRequestException(
           'HMO coverage can only be applied once per invoice; ITEM scope is not allowed.',
         );
       }
 
+      const mergedId = await this.invoiceService.consolidateOpenInvoicesIntoLatest(
+        requested.patientId,
+        tx,
+      );
+      targetInvoiceId = mergedId ?? invoiceId;
+      const invoice = await this.assertInvoiceOpen(tx, targetInvoiceId);
+
       const existingHmoCoverage = await tx.invoiceCoverage.findFirst({
         where: {
-          invoiceId,
+          invoiceId: invoice.id,
           kind: InvoiceCoverageKind.HMO,
           status: {
             in: [InvoiceCoverageStatus.APPLIED, InvoiceCoverageStatus.SETTLED],
           },
         },
-        select: { id: true },
+        select: { id: true, status: true, amount: true },
       });
-      if (existingHmoCoverage) {
+      if (existingHmoCoverage?.status === InvoiceCoverageStatus.SETTLED) {
         throw new BadRequestException(
-          'HMO coverage is already applied to this invoice. Reverse it within 24 hours to re-apply.',
+          'HMO coverage on this invoice is already settled and cannot be updated.',
         );
       }
 
@@ -199,7 +207,11 @@ export class InvoiceCoverageService {
         throw new BadRequestException('Patient has no registered HMO.');
       }
 
-      const existingCovered = await this.invoiceCoveredAmount(tx, invoiceId);
+      let existingCovered = await this.invoiceCoveredAmount(tx, invoice.id);
+      if (existingHmoCoverage) {
+        existingCovered = existingCovered.sub(this.asDecimal(existingHmoCoverage.amount));
+        if (existingCovered.isNeg()) existingCovered = new Prisma.Decimal(0);
+      }
       const maxCoverable = this.asDecimal(invoice.totalAmount)
         .sub(this.asDecimal(invoice.amountPaid))
         .sub(existingCovered);
@@ -219,32 +231,45 @@ export class InvoiceCoverageService {
         throw new BadRequestException('Computed coverage amount is zero.');
       }
 
-      const row = await tx.invoiceCoverage.create({
-        data: {
-          invoiceId,
-          scope: InvoiceCoverageScope.INVOICE,
-          kind: InvoiceCoverageKind.HMO,
-          hmoId: patient.hmoId,
-          mode: InvoiceCoverageMode.PERCENT,
-          value: percent,
-          amount,
-          status: InvoiceCoverageStatus.APPLIED,
-          notes: dto.notes,
-          appliedById: staffId,
-        },
-      });
+      const row = existingHmoCoverage
+        ? await tx.invoiceCoverage.update({
+          where: { id: existingHmoCoverage.id },
+          data: {
+            hmoId: patient.hmoId,
+            mode: InvoiceCoverageMode.PERCENT,
+            value: percent,
+            amount,
+            notes: dto.notes,
+          },
+        })
+        : await tx.invoiceCoverage.create({
+          data: {
+            invoiceId: invoice.id,
+            scope: InvoiceCoverageScope.INVOICE,
+            kind: InvoiceCoverageKind.HMO,
+            hmoId: patient.hmoId,
+            mode: InvoiceCoverageMode.PERCENT,
+            value: percent,
+            amount,
+            status: InvoiceCoverageStatus.APPLIED,
+            notes: dto.notes,
+            appliedById: staffId,
+          },
+        });
 
-      await this.afterCoverageApplied(tx, invoiceId);
+      await this.afterCoverageApplied(tx, invoice.id);
       await this.logInvoiceAudit(tx, {
-        invoiceId,
+        invoiceId: invoice.id,
         action: InvoiceAuditAction.COVERAGE_APPLIED,
-        description: `HMO coverage of ₦${amount.toFixed(2)} applied (${percent.toFixed(2)}%).`,
+        description: existingHmoCoverage
+          ? `HMO coverage updated to ₦${amount.toFixed(2)} (${percent.toFixed(2)}%).`
+          : `HMO coverage of ₦${amount.toFixed(2)} applied (${percent.toFixed(2)}%).`,
         performedById: staffId,
         metadata: { coverageId: row.id, amount: amount.toFixed(2), percent: percent.toFixed(2) } as Prisma.InputJsonValue,
       });
       return;
     }, { timeout: 15000 });
-    return this.invoiceService.findOne(invoiceId);
+    return this.invoiceService.findOne(targetInvoiceId);
   }
 
   async applyDiscount(invoiceId: string, dto: ApplyDiscountDto, staffId: string) {

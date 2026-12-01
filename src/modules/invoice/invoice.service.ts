@@ -64,6 +64,7 @@ import {
   invoiceLineTotal,
 } from '../../common/utils/invoice-line-total.util';
 import { deriveBillType } from '../patient-billing/patient-billing.util';
+import { staffBriefSelect } from '../../common/constants/staff-select.constants';
 
 function generateInvoiceHumanId(): string {
   return generateHumanReadableId(10);
@@ -2036,6 +2037,114 @@ export class InvoiceService {
   }
 
   /**
+   * Join every open invoice for a patient into the latest one (`updatedAt` desc).
+   * Moves lines, payments, and related rows. Source coverage rows are left behind
+   * and deleted with the emptied invoice. Returns the target invoice id.
+   */
+  async consolidateOpenInvoicesIntoLatest(
+    patientId: string,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<string | null> {
+    const openStatuses = [
+      InvoiceStatus.PENDING,
+      InvoiceStatus.PARTIALLY_PAID,
+    ] as const;
+    const openInvoices = await tx.invoice.findMany({
+      where: { patientId, status: { in: [...openStatuses] } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    if (openInvoices.length === 0) return null;
+
+    const target = openInvoices[0];
+    const sources = openInvoices.slice(1);
+    for (const source of sources) {
+      const remitted = await tx.invoiceCoverage.findFirst({
+        where: {
+          invoiceId: source.id,
+          remittance: { isNot: null },
+        },
+        select: { id: true },
+      });
+      if (remitted) {
+        throw new BadRequestException(
+          `Cannot join invoice ${source.invoiceID}: its coverage has already been remitted.`,
+        );
+      }
+
+      const items = await tx.invoiceItem.findMany({
+        where: { invoiceId: source.id },
+        select: { id: true },
+      });
+      await this.repointInvoiceItemLinks(
+        items.map((item) => item.id),
+        target.id,
+        tx,
+      );
+
+      const paidSum = await tx.invoicePayment.aggregate({
+        where: { invoiceId: source.id },
+        _sum: { amount: true },
+      });
+      const movedPaid = this.asDecimal(paidSum._sum.amount ?? 0);
+      await tx.invoicePayment.updateMany({
+        where: { invoiceId: source.id },
+        data: { invoiceId: target.id },
+      });
+      if (movedPaid.gt(0)) {
+        await tx.invoice.update({
+          where: { id: target.id },
+          data: { amountPaid: { increment: movedPaid } },
+        });
+      }
+
+      await tx.invoiceRefund.updateMany({
+        where: { invoiceId: source.id },
+        data: { invoiceId: target.id },
+      });
+      await tx.invoiceItemRefundRequest.updateMany({
+        where: { invoiceId: source.id },
+        data: { invoiceId: target.id },
+      });
+      await tx.walletTransaction.updateMany({
+        where: { invoiceId: source.id },
+        data: { invoiceId: target.id },
+      });
+      await tx.insuranceClaim.updateMany({
+        where: { invoiceId: source.id },
+        data: { invoiceId: target.id },
+      });
+      await this.repointInvoiceLevelLinks(source.id, target.id, tx);
+      await this.transferInvoiceMetadata(source, target.id, tx);
+
+      const remainingItems = await tx.invoiceItem.count({
+        where: { invoiceId: source.id },
+      });
+      if (remainingItems > 0) {
+        throw new BadRequestException(
+          `Could not move every line off invoice ${source.invoiceID}.`,
+        );
+      }
+
+      await tx.invoice.delete({ where: { id: source.id } });
+      await this.recalculateInvoiceTotals(target.id, tx);
+      await this.logInvoiceAudit(tx, {
+        invoiceId: target.id,
+        action: InvoiceAuditAction.ITEM_UPDATED,
+        description: `HMO cover merged invoice ${source.invoiceID} (${items.length} line(s)) into this bill.`,
+        metadata: {
+          sourceInvoiceId: source.id,
+          sourceInvoiceID: source.invoiceID,
+          movedLineCount: items.length,
+          movedPaid: movedPaid.toFixed(2),
+        },
+      });
+    }
+
+    await this.recalculateInvoiceTotals(target.id, tx);
+    return target.id;
+  }
+
+  /**
    * Merge duplicate open invoices (PENDING or PARTIALLY_PAID) for one patient
    * into the oldest open bill. Newer invoices have their line items moved into
    * the target; emptied sources are deleted.
@@ -2784,9 +2893,9 @@ export class InvoiceService {
   }
 
   /**
-   * When an invoice becomes fully PAID, rebuild per-line
-   * `InvoiceItemPayment` rows and set each line's `amountPaid` to its line total
-   * so voids and "unpaid line" rules stay consistent.
+   * When an invoice becomes fully PAID, keep real per-payment line links and
+   * only allocate payments that have no line rows. Existing
+   * `InvoiceItemPayment` rows are not deleted or rewritten.
    */
   private async reconcileLinePaymentsWhenInvoiceFullyPaid(
     tx: Prisma.TransactionClient,
@@ -2834,18 +2943,10 @@ export class InvoiceService {
       );
     }
 
-    await tx.invoiceItemPayment.deleteMany({
-      where: { invoiceItem: { invoiceId } },
-    });
-
-    await tx.invoiceItem.updateMany({
-      where: { invoiceId },
-      data: { amountPaid: new Prisma.Decimal(0) },
-    });
-
     const payments = await tx.invoicePayment.findMany({
       where: { invoiceId },
       orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
+      include: { itemAllocations: true },
     });
 
     const remaining = new Map<string, Prisma.Decimal>();
@@ -2853,44 +2954,73 @@ export class InvoiceService {
       remaining.set(it.id, this.asDecimal(lineRequiredById.get(it.id)!));
     }
 
+    const epsilon = new Prisma.Decimal('0.009');
+    const unallocated: Array<{ paymentId: string; amount: Prisma.Decimal }> = [];
     for (const p of payments) {
-      let payLeft = this.asDecimal(p.amount);
+      const allocs = p.itemAllocations ?? [];
+      if (allocs.length > 0) {
+        let allocatedSum = new Prisma.Decimal(0);
+        for (const alloc of allocs) {
+          const take = this.asDecimal(alloc.amount);
+          allocatedSum = allocatedSum.add(take);
+          const rem = remaining.get(alloc.invoiceItemId);
+          if (rem == null) continue;
+          const next = rem.sub(take);
+          remaining.set(
+            alloc.invoiceItemId,
+            next.isNeg() ? new Prisma.Decimal(0) : next,
+          );
+        }
+        const gap = this.asDecimal(p.amount).sub(allocatedSum);
+        if (gap.gt(epsilon)) {
+          unallocated.push({ paymentId: p.id, amount: gap });
+        }
+        continue;
+      }
+      unallocated.push({
+        paymentId: p.id,
+        amount: this.asDecimal(p.amount),
+      });
+    }
+
+    for (const gap of unallocated) {
+      let payLeft = gap.amount;
       for (const it of items) {
-        if (payLeft.lte(0)) break;
+        if (payLeft.lte(epsilon)) break;
         const rem = remaining.get(it.id)!;
-        if (rem.lte(0)) continue;
+        if (rem.lte(epsilon)) continue;
         const take = rem.lt(payLeft) ? rem : payLeft;
         if (take.lte(0)) continue;
         await tx.invoiceItemPayment.create({
           data: {
             invoiceItemId: it.id,
-            invoicePaymentId: p.id,
+            invoicePaymentId: gap.paymentId,
             amount: take,
           },
         });
         remaining.set(it.id, rem.sub(take));
         payLeft = payLeft.sub(take);
       }
-      if (payLeft.gt(0)) {
+      if (payLeft.gt(epsilon)) {
         throw new BadRequestException(
-          `Cannot reconcile line payments: payment ${p.id} has unallocated remainder ${payLeft.toFixed(2)}.`,
+          `Cannot reconcile line payments: payment ${gap.paymentId} has unallocated remainder ${payLeft.toFixed(2)}.`,
         );
       }
     }
 
-    for (const it of items) {
-      const rem = remaining.get(it.id)!;
-      if (rem.gt(0)) {
-        throw new BadRequestException(
-          `Cannot reconcile line payments: line ${it.id} still owes ${rem.toFixed(2)} after applying all payments.`,
-        );
-      }
+    const allocRows = await tx.invoiceItemPayment.findMany({
+      where: { invoiceItem: { invoiceId } },
+      select: { invoiceItemId: true, amount: true },
+    });
+    const paidByLine = new Map<string, Prisma.Decimal>();
+    for (const row of allocRows) {
+      const prev = paidByLine.get(row.invoiceItemId) ?? new Prisma.Decimal(0);
+      paidByLine.set(row.invoiceItemId, prev.add(this.asDecimal(row.amount)));
     }
-
     for (const it of items) {
       await tx.invoiceItem.update({
         where: { id: it.id },
-        data: { amountPaid: this.asDecimal(lineRequiredById.get(it.id)!) },
+        data: { amountPaid: paidByLine.get(it.id) ?? new Prisma.Decimal(0) },
       });
     }
 
@@ -3493,6 +3623,26 @@ export class InvoiceService {
           },
           bank: { select: { id: true, name: true, accountNumber: true } },
           walletTransaction: true,
+          itemAllocations: {
+            select: {
+              id: true,
+              amount: true,
+              invoiceItem: {
+                select: {
+                  id: true,
+                  quantity: true,
+                  unitPrice: true,
+                  customDescription: true,
+                  service: { select: { id: true, name: true } },
+                  drug: {
+                    select: { id: true, genericName: true, brandName: true },
+                  },
+                  consumable: { select: { id: true, name: true } },
+                  purchaseItem: { select: { id: true, itemName: true } },
+                },
+              },
+            },
+          },
         },
       }),
       this.prisma.invoicePayment.count({ where }),
@@ -4046,7 +4196,10 @@ export class InvoiceService {
     return this.prisma.walletTransaction.findMany({
       where: { walletId: wallet.id },
       orderBy: { createdAt: 'desc' },
-      include: { invoice: { select: { id: true, status: true } } },
+      include: {
+        invoice: { select: { id: true, status: true } },
+        createdBy: { select: staffBriefSelect },
+      },
     });
   }
 

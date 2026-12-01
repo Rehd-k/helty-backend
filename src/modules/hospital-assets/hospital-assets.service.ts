@@ -65,6 +65,19 @@ export class HospitalAssetsService {
       };
     }
 
+    // Auditors count stock in every department. They do not register or move it.
+    if (
+      actor.accountType === 'AUDIT' ||
+      actor.staffRole === 'AUDITOR' ||
+      actor.staffRole === 'AUDIT_HEAD'
+    ) {
+      return {
+        viewAccountTypes: 'ALL',
+        logAccountTypes: [],
+        manageAccountTypes: [],
+      };
+    }
+
     const headedRole = headedAccountTypeForRole(
       actor.staffRole,
       actor.accountType,
