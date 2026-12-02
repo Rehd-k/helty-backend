@@ -286,7 +286,6 @@ export class PatientAuthService {
   }
 
   async listLoginCodes() {
-    const includeCode = this.otpDelivery.channels().has('staff');
     const sentToPhone = this.otpDelivery.mode() !== 'staff';
     const now = new Date();
     const rows = await this.prisma.patientPortalOtp.findMany({
@@ -320,7 +319,7 @@ export class PatientAuthService {
           .filter((part) => part && part.trim())
           .join(' '),
         phoneNumber: row.patient.phoneNumber,
-        code: includeCode ? row.code : null,
+        code: row.code,
         sentToPhone,
         requestedAt: row.createdAt,
         expiresAt: row.expiresAt,

@@ -528,9 +528,11 @@ describe('PatientAuthService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('hides the code from staff when delivery is phone only', async () => {
-    (otpDelivery.channels as jest.Mock).mockReturnValue(new Set(['sms', 'whatsapp']));
-    (otpDelivery.mode as jest.Mock).mockReturnValue('phone');
+  it('shows the code to the front desk when it is also sent to the phone', async () => {
+    (otpDelivery.channels as jest.Mock).mockReturnValue(
+      new Set(['staff', 'sms', 'whatsapp']),
+    );
+    (otpDelivery.mode as jest.Mock).mockReturnValue('both');
     prisma.patientPortalOtp.findMany = jest.fn().mockResolvedValue([
       {
         id: 'otp-1',
@@ -550,8 +552,8 @@ describe('PatientAuthService', () => {
 
     const result = await service.listLoginCodes();
 
-    expect(result.delivery).toBe('phone');
-    expect(result.data[0].code).toBeNull();
+    expect(result.delivery).toBe('both');
+    expect(result.data[0].code).toBe('123456');
     expect(result.data[0].sentToPhone).toBe(true);
     expect(result.data[0].patientName).toBe('John Doe');
   });

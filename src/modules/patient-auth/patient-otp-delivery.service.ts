@@ -29,7 +29,7 @@ export class PatientOtpDeliveryService {
     return this.config.get<string>('HOSPITAL_NAME')?.trim() || 'HELTY';
   }
 
-  /** Staff desk is the default. SMS and WhatsApp run only when listed. */
+  /** Front desk always sees the code. SMS and WhatsApp run only when listed. */
   async deliver(phone: string, code: string): Promise<OtpDeliveryMode> {
     const channels = this.channels();
     const appName = this.hospitalName();

@@ -13,9 +13,9 @@ describe('parseOtpDelivery', () => {
 
   it('reads a comma list', () => {
     expect(parseOtpDelivery('sms, whatsapp')).toEqual(
-      new Set(['sms', 'whatsapp']),
+      new Set(['staff', 'sms', 'whatsapp']),
     );
-    expect(deliveryMode(parseOtpDelivery('sms,whatsapp'))).toBe('phone');
+    expect(deliveryMode(parseOtpDelivery('sms,whatsapp'))).toBe('both');
     expect(deliveryMode(parseOtpDelivery('staff,sms'))).toBe('both');
   });
 });
@@ -58,7 +58,7 @@ describe('PatientOtpDeliveryService', () => {
       '08030000000',
       '123456',
     );
-    expect(mode).toBe('phone');
+    expect(mode).toBe('both');
     expect(sms.sendOtpSms).toHaveBeenCalledWith(
       '08030000000',
       'Your IBOM SPECIALIST HOSPITAL verification code is 123456. Valid for 10 minutes. Do not share this code.',

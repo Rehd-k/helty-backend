@@ -4,14 +4,17 @@ export type OtpDeliveryMode = 'staff' | 'phone' | 'both';
 
 const KNOWN: ReadonlySet<string> = new Set(['staff', 'sms', 'whatsapp']);
 
-/** Comma list from PATIENT_OTP_DELIVERY. Empty or unknown values fall back to staff. */
+/**
+ * Comma list from PATIENT_OTP_DELIVERY.
+ * The front desk always receives the code. SMS and WhatsApp are added when listed.
+ * Empty or unknown values are staff only.
+ */
 export function parseOtpDelivery(raw: string | undefined | null): Set<OtpChannel> {
-  const channels = new Set<OtpChannel>();
+  const channels = new Set<OtpChannel>(['staff']);
   for (const part of (raw ?? '').split(',')) {
     const token = part.trim().toLowerCase();
     if (KNOWN.has(token)) channels.add(token as OtpChannel);
   }
-  if (channels.size === 0) channels.add('staff');
   return channels;
 }
 
