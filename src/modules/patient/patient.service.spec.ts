@@ -21,7 +21,7 @@ describe('PatientService.create similarity', () => {
       findMany: jest.fn(),
       create: jest.fn(),
     },
-    ward: { findUnique: jest.fn() },
+    ward: { findUnique: jest.fn(), findMany: jest.fn() },
     hmo: { findUnique: jest.fn() },
   };
 
@@ -32,6 +32,8 @@ describe('PatientService.create similarity', () => {
     service = new PatientService(prisma as any);
     prisma.staff.findUnique.mockResolvedValue({ id: staffId });
     prisma.patient.findUnique.mockResolvedValue(null);
+    prisma.ward.findMany.mockResolvedValue([{ id: 'opd', name: 'OPD' }]);
+    prisma.ward.findUnique.mockResolvedValue({ id: 'opd', name: 'OPD' });
     prisma.patient.create.mockImplementation(({ data }) =>
       Promise.resolve({ id: 'new-p', ...data }),
     );
@@ -103,6 +105,29 @@ describe('PatientService.create similarity', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(prisma.patient.create).not.toHaveBeenCalled();
+  });
+
+  it('stores reported age and the selected HMO name', async () => {
+    prisma.hmo.findUnique.mockResolvedValue({ id: 'hmo-1', name: 'Hygeia' });
+
+    await service.create(
+      {
+        firstName: 'Ada',
+        surname: 'Okafor',
+        ageYears: 32,
+        hmoId: 'hmo-1',
+        forceCreate: true,
+      } as any,
+      req,
+    );
+
+    expect(prisma.patient.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        ageYears: 32,
+        hmoId: 'hmo-1',
+        hmo: 'Hygeia',
+      }),
+    });
   });
 });
 

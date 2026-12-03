@@ -63,5 +63,6 @@ export const patientNameFieldsSelect = {
   ...patientNameOnlySelect,
   gender: true,
   dob: true,
+  ageYears: true,
   avatarUrl: true,
 } as const;

@@ -24,6 +24,8 @@ model Patient {
   firstName             String?
   otherName             String?
   dob                   DateTime?
+  /** Whole years reported at registration when date of birth is unknown. */
+  ageYears              Int?
   gender                String?
   maritalStatus         String?
   nationality           String?

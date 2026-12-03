@@ -5,6 +5,9 @@ import {
   IsDateString,
   IsEnum,
   IsBoolean,
+  IsInt,
+  Min,
+  Max,
   MinLength,
   MaxLength,
   IsUUID,
@@ -63,6 +66,16 @@ export class CreatePatientDto {
   @IsDateString()
   @IsOptional()
   dob?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Reported age in whole years when date of birth is unknown. Printed on diagnostic results.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(150)
+  ageYears?: number;
 
   @IsEnum(Gender)
   @IsOptional()
@@ -208,6 +221,17 @@ export class UpdatePatientDto {
   @IsOptional()
   dob?: string | null;
 
+  @ApiPropertyOptional({
+    description:
+      'Reported age in whole years when date of birth is unknown. Send null to clear.',
+  })
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null && v !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(150)
+  ageYears?: number | null;
+
   @IsEnum(Gender)
   @IsOptional()
   gender?: string;
@@ -320,6 +344,7 @@ export class PatientResponseDto {
   firstName?: string;
   otherName?: string;
   dob?: Date;
+  ageYears?: number | null;
   gender: string;
   maritalStatus: string;
   nationality?: string;

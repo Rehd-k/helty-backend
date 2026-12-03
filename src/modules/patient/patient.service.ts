@@ -242,6 +242,7 @@ export class PatientService {
       surname: createPatientDto.surname ?? '',
       firstName: createPatientDto.firstName,
       dob: createPatientDto.dob ? new Date(createPatientDto.dob) : null,
+      ageYears: createPatientDto.ageYears ?? null,
       gender: createPatientDto.gender ?? null,
       maritalStatus: createPatientDto.maritalStatus ?? null,
       nationality: createPatientDto.nationality || '',
@@ -253,7 +254,7 @@ export class PatientService {
       updatedById: staffId,
       wardId,
       hmoId: hmoId ?? null,
-      hmo: !hmoId && createPatientDto.hmo ? createPatientDto.hmo : null,
+      hmo: hmo?.name ?? (createPatientDto.hmo ? createPatientDto.hmo : null),
     };
 
     if (createPatientDto.otherName) data.otherName = createPatientDto.otherName;
@@ -536,6 +537,7 @@ export class PatientService {
     'firstName',
     'otherName',
     'dob',
+    'ageYears',
     'gender',
     'maritalStatus',
     'nationality',
