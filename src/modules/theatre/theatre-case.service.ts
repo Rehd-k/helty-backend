@@ -607,6 +607,25 @@ export class TheatreCaseService {
         },
       });
 
+      if (
+        admission.wardId !== dto.wardId ||
+        previousBedId !== dto.bedId
+      ) {
+        await tx.admissionWardHistory.create({
+          data: {
+            admissionId: dto.admissionId,
+            fromWardId: admission.wardId,
+            toWardId: dto.wardId,
+            fromBedId: previousBedId,
+            toBedId: dto.bedId,
+            changedById: staffId,
+            reason: dto.transferNotes?.trim()
+              ? `Theatre transfer: ${dto.transferNotes.trim()}`
+              : 'Theatre transfer',
+          },
+        });
+      }
+
       const theatreCase = await tx.theatreCase.findUnique({
         where: { surgeryRequestId },
       });

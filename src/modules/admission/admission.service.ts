@@ -10,6 +10,7 @@ import {
 } from './dto/create-admission.dto';
 import {
   AdmissionStatus,
+  BedStatus,
   EncounterStatus,
   InvoiceCoverageStatus,
   InvoiceStatus,
@@ -19,6 +20,21 @@ import {
 import { patientNameFieldsSelect } from '../../common/utils/patient-display-name.util';
 import { InvoiceService } from '../invoice/invoice.service';
 import { staffBriefSelect } from '../../common/constants/staff-select.constants';
+import {
+  buildWardStaySegments,
+  type WardHistoryEventLike,
+} from './ward-stay-segments.util';
+
+const WARD_HISTORY_INCLUDE = {
+  orderBy: { changedAt: 'asc' as const },
+  include: {
+    fromWard: { select: { id: true, name: true } },
+    toWard: { select: { id: true, name: true } },
+    fromBed: { select: { id: true, bedNumber: true } },
+    toBed: { select: { id: true, bedNumber: true } },
+    changedBy: { select: staffBriefSelect },
+  },
+};
 
 const ADMISSION_UPDATE_INCLUDE = {
   updatedBy: {
@@ -37,6 +53,7 @@ const ADMISSION_UPDATE_INCLUDE = {
   nursesClearedBy: {
     select: { id: true, firstName: true, lastName: true },
   },
+  wardHistory: WARD_HISTORY_INCLUDE,
 } as const;
 
 @Injectable()
@@ -351,6 +368,69 @@ export class AdmissionService {
     });
   }
 
+  private withWardStaySegments<
+    T extends {
+      wardHistory?: WardHistoryEventLike[];
+      dischargeDateTime?: Date | null;
+      dischargeDate?: Date | null;
+    },
+  >(admission: T) {
+    const history = admission.wardHistory ?? [];
+    const dischargeAt =
+      admission.dischargeDateTime ?? admission.dischargeDate ?? null;
+    return {
+      ...admission,
+      wardStaySegments: buildWardStaySegments(history, dischargeAt),
+    };
+  }
+
+  private async assertBedAssignable(
+    client: Prisma.TransactionClient | PrismaService,
+    bedId: string,
+    wardId: string | null | undefined,
+    currentBedId?: string | null,
+  ) {
+    const bed = await client.bed.findUnique({ where: { id: bedId } });
+    if (!bed) {
+      throw new NotFoundException(`Bed "${bedId}" not found.`);
+    }
+    if (wardId && bed.wardId !== wardId) {
+      throw new BadRequestException(
+        'Bed does not belong to the selected ward.',
+      );
+    }
+    if (
+      bed.status !== BedStatus.AVAILABLE &&
+      bed.id !== currentBedId
+    ) {
+      throw new BadRequestException('Selected bed is not available.');
+    }
+    return bed;
+  }
+
+  private async syncBedOccupancy(
+    tx: Prisma.TransactionClient,
+    params: {
+      previousBedId?: string | null;
+      nextBedId?: string | null;
+    },
+  ) {
+    const previous = params.previousBedId ?? null;
+    const next = params.nextBedId ?? null;
+    if (previous && previous !== next) {
+      await tx.bed.update({
+        where: { id: previous },
+        data: { status: BedStatus.AVAILABLE },
+      });
+    }
+    if (next) {
+      await tx.bed.update({
+        where: { id: next },
+        data: { status: BedStatus.OCCUPIED },
+      });
+    }
+  }
+
   async create(
     createAdmissionDto: CreateAdmissionDto,
     req: { user: { sub: string } },
@@ -385,64 +465,73 @@ export class AdmissionService {
       );
     }
 
-    const admission = await this.prisma.admission.create({
-      data: {
-        patientId: createAdmissionDto.patientId,
-        admissionDate: new Date(Date.now()),
-        dischargeDate: createAdmissionDto.dischargeDate
-          ? new Date(createAdmissionDto.dischargeDate)
-          : null,
-        bedId: createAdmissionDto.bedId,
-        wardId: createAdmissionDto.wardId,
-        ward: createAdmissionDto.ward,
-        room: createAdmissionDto.room,
-        reason: createAdmissionDto.reason,
-        createdById: req.user.sub,
-        ...(createAdmissionDto.attendingDoctorId && {
-          attendingDoctorId: createAdmissionDto.attendingDoctorId,
-        }),
-      },
+    if (createAdmissionDto.bedId) {
+      await this.assertBedAssignable(
+        this.prisma,
+        createAdmissionDto.bedId,
+        createAdmissionDto.wardId,
+      );
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const admission = await tx.admission.create({
+        data: {
+          patientId: createAdmissionDto.patientId,
+          admissionDate: new Date(Date.now()),
+          dischargeDate: createAdmissionDto.dischargeDate
+            ? new Date(createAdmissionDto.dischargeDate)
+            : null,
+          bedId: createAdmissionDto.bedId,
+          wardId: createAdmissionDto.wardId,
+          ward: createAdmissionDto.ward,
+          room: createAdmissionDto.room,
+          reason: createAdmissionDto.reason,
+          createdById: req.user.sub,
+          ...(createAdmissionDto.attendingDoctorId && {
+            attendingDoctorId: createAdmissionDto.attendingDoctorId,
+          }),
+        },
+      });
+
+      await tx.encounter.update({
+        where: { id: createAdmissionDto.encounterId },
+        data: {
+          admissionId: admission.id,
+          status: EncounterStatus.COMPLETED,
+          updatedById: req.user.sub,
+        },
+      });
+
+      await tx.patient.update({
+        where: { id: createAdmissionDto.patientId },
+        data: {
+          status: PatientStatus.ADMITED,
+          wardId: createAdmissionDto.wardId ?? null,
+          updatedById: req.user.sub,
+        },
+      });
+
+      await tx.admissionWardHistory.create({
+        data: {
+          admissionId: admission.id,
+          fromWardId: null,
+          toWardId: createAdmissionDto.wardId ?? null,
+          fromBedId: null,
+          toBedId: createAdmissionDto.bedId ?? null,
+          changedById: req.user.sub,
+          reason: 'Admission',
+        },
+      });
+
+      await this.syncBedOccupancy(tx, {
+        previousBedId: null,
+        nextBedId: createAdmissionDto.bedId ?? null,
+      });
+
+      return admission;
     });
 
-    await this.prisma.encounter.update({
-      where: { id: createAdmissionDto.encounterId },
-      data: {
-        admissionId: admission.id,
-        status: EncounterStatus.COMPLETED,
-        updatedById: req.user.sub,
-      },
-    });
-
-    await this.prisma.patient.update({
-      where: { id: createAdmissionDto.patientId },
-      data: {
-        status: PatientStatus.ADMITED,
-        wardId: createAdmissionDto.wardId ?? null,
-        updatedById: req.user.sub,
-      },
-    });
-
-    await this.prisma.admissionWardHistory.create({
-      data: {
-        admissionId: admission.id,
-        fromWardId: null,
-        toWardId: createAdmissionDto.wardId ?? null,
-        fromBedId: null,
-        toBedId: createAdmissionDto.bedId ?? null,
-        changedById: req.user.sub,
-        reason: 'Admission',
-      },
-    });
-
-    return this.prisma.admission.findUnique({
-      where: { id: admission.id },
-      include: {
-        patient: true,
-        wardEntity: true,
-        bed: true,
-        encounter: true,
-      },
-    });
+    return this.findOne(created.id);
   }
 
   async findAll(
@@ -842,14 +931,7 @@ export class AdmissionService {
         nursesClearedBy: {
           select: { id: true, firstName: true, lastName: true },
         },
-        wardHistory: {
-          orderBy: { changedAt: 'asc' },
-          include: {
-            fromWard: { select: { id: true, name: true } },
-            toWard: { select: { id: true, name: true } },
-            changedBy: { select: staffBriefSelect },
-          },
-        },
+        wardHistory: WARD_HISTORY_INCLUDE,
         createdBy: {
           select: staffBriefSelect,
         },
@@ -859,19 +941,23 @@ export class AdmissionService {
     if (!admission) {
       throw new NotFoundException('Admission not found');
     }
-    return admission;
+    return this.withWardStaySegments(admission);
   }
 
   async findByPatientId(patientId: string) {
-    return this.prisma.admission.findMany({
+    const admissions = await this.prisma.admission.findMany({
       where: { patientId },
       orderBy: { admissionDate: 'desc' },
       include: {
         patient: true,
         encounter: true,
+        wardEntity: { select: { id: true, name: true } },
+        bed: true,
         createdBy: { select: staffBriefSelect },
+        wardHistory: WARD_HISTORY_INCLUDE,
       },
     });
+    return admissions.map((a) => this.withWardStaySegments(a));
   }
 
   async getActiveAdmissions() {
@@ -894,7 +980,7 @@ export class AdmissionService {
     staffId: string,
   ) {
     if (!updateAdmissionDto.dischargeDate) {
-      return this.prisma.$transaction(async (tx) => {
+      await this.prisma.$transaction(async (tx) => {
         const existing = await tx.admission.findUnique({ where: { id } });
         if (!existing) throw new NotFoundException('Admission not found');
 
@@ -907,7 +993,16 @@ export class AdmissionService {
             ? updateAdmissionDto.bedId
             : existing.bedId;
 
-        const updated = await tx.admission.update({
+        if (nextBedId) {
+          await this.assertBedAssignable(
+            tx,
+            nextBedId,
+            nextWardId,
+            existing.bedId,
+          );
+        }
+
+        await tx.admission.update({
           where: { id },
           data: {
             ward: updateAdmissionDto.ward,
@@ -920,7 +1015,6 @@ export class AdmissionService {
               attendingDoctorId: updateAdmissionDto.attendingDoctorId || null,
             }),
           },
-          include: ADMISSION_UPDATE_INCLUDE,
         });
 
         await this.recordWardHistory(tx, {
@@ -933,15 +1027,20 @@ export class AdmissionService {
           reason: 'Ward/bed change',
         });
 
+        await this.syncBedOccupancy(tx, {
+          previousBedId: existing.bedId,
+          nextBedId,
+        });
+
         if (nextWardId && nextWardId !== existing.wardId) {
           await tx.patient.update({
             where: { id: existing.patientId },
             data: { wardId: nextWardId, updatedById: staffId },
           });
         }
-
-        return updated;
       });
+
+      return this.findOne(id);
     }
 
     const outcome = updateAdmissionDto.outcome;
@@ -1008,6 +1107,11 @@ export class AdmissionService {
             }
           : {}),
       };
+
+      await this.syncBedOccupancy(tx, {
+        previousBedId: admission.bedId,
+        nextBedId: null,
+      });
 
       if (isDeath) {
         await tx.admission.update({
