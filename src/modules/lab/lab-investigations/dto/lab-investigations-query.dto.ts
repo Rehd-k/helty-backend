@@ -59,11 +59,19 @@ export class LabInvestigationsQueryDto {
   sampleCollected?: boolean;
 
   @ApiPropertyOptional({
-    description: 'Service department UUID or patient ward UUID',
+    description: 'Patient ward UUID (request-time ward, with current-ward fallback)',
   })
   @IsOptional()
   @IsUUID()
   departmentId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Group list rows by patient (paginate by patient)',
+    enum: ['patient'],
+  })
+  @IsOptional()
+  @IsString()
+  groupBy?: 'patient';
 
   @ApiPropertyOptional({ enum: LabInvestigationsSortBy, default: 'createdAt' })
   @IsOptional()

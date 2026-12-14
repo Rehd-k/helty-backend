@@ -39,7 +39,47 @@ export type LabInvestigationRow = {
   } | null;
 };
 
-type DepartmentRef = { id: string; name: string } | null;
+export type LabInvestigationPatientGroup = {
+  patient: LabInvestigationRow['patient'];
+  patientName: string;
+  testCount: number;
+  totalAmount: number;
+  tests: LabInvestigationRow[];
+};
+
+type WardRef = { id: string; name: string } | null;
+
+/** Map LabOrderStatus filter values onto LabRequestStatus (or skip requests). */
+function mapOrderStatusToRequestStatus(
+  status: string,
+): LabRequestStatus | 'skip' | null {
+  switch (status.trim().toUpperCase()) {
+    case 'PENDING':
+      return LabRequestStatus.REQUESTED;
+    case 'SAMPLE_COLLECTED':
+      return LabRequestStatus.COLLECTED;
+    case 'COMPLETED':
+      return LabRequestStatus.COMPLETED;
+    case 'REQUESTED':
+      return LabRequestStatus.REQUESTED;
+    case 'COLLECTED':
+      return LabRequestStatus.COLLECTED;
+    case 'CANCELLED':
+      return LabRequestStatus.CANCELLED;
+    case 'PROCESSING':
+    case 'VERIFIED':
+      return 'skip';
+    default:
+      // Unknown value — do not cast onto the Prisma enum
+      return 'skip';
+  }
+}
+
+function dayKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toISOString().slice(0, 10);
+}
 
 @Injectable()
 export class LabInvestigationsService {
@@ -52,6 +92,7 @@ export class LabInvestigationsService {
     let sampleCollectedCount = 0;
     let samplePendingCount = 0;
     let totalAmount = 0;
+    const patientIds = new Set<string>();
     const byTestName = new Map<
       string,
       { testName: string; count: number; amount: number }
@@ -65,11 +106,20 @@ export class LabInvestigationsService {
         amount: number;
       }
     >();
+    const patientsByDayMap = new Map<string, Set<string>>();
 
     for (const row of rows) {
       totalAmount += row.amount;
       if (row.sampleCollected) sampleCollectedCount++;
       else samplePendingCount++;
+
+      if (row.patient?.id) {
+        patientIds.add(row.patient.id);
+        const key = dayKey(row.createdAt);
+        const set = patientsByDayMap.get(key) ?? new Set<string>();
+        set.add(row.patient.id);
+        patientsByDayMap.set(key, set);
+      }
 
       const testKey = row.testName || 'Unknown';
       const testAgg = byTestName.get(testKey) ?? {
@@ -94,10 +144,18 @@ export class LabInvestigationsService {
       }
     }
 
+    const patientsByDay = [...patientsByDayMap.entries()]
+      .map(([date, ids]) => ({
+        date,
+        patientCount: ids.size,
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
     return {
       fromDate: from.toISOString(),
       toDate: to.toISOString(),
       totalCount: rows.length,
+      totalPatients: patientIds.size,
       totalAmount,
       sampleCollectedCount,
       samplePendingCount,
@@ -107,6 +165,7 @@ export class LabInvestigationsService {
       byDepartment: [...byDepartment.values()].sort((a, b) =>
         a.departmentName.localeCompare(b.departmentName),
       ),
+      patientsByDay,
     };
   }
 
@@ -114,12 +173,94 @@ export class LabInvestigationsService {
     const rows = this.sortRows(await this.fetchAllRows(query), query);
     const skip = query.skip ?? 0;
     const take = query.take ?? 20;
+
+    if (query.groupBy === 'patient') {
+      const groups = this.groupRowsByPatient(rows, query);
+      return {
+        data: groups.slice(skip, skip + take),
+        total: groups.length,
+        skip,
+        take,
+        groupBy: 'patient' as const,
+      };
+    }
+
     return {
       data: rows.slice(skip, skip + take),
       total: rows.length,
       skip,
       take,
     };
+  }
+
+  private groupRowsByPatient(
+    rows: LabInvestigationRow[],
+    query: LabInvestigationsQueryDto,
+  ): LabInvestigationPatientGroup[] {
+    const map = new Map<string, LabInvestigationPatientGroup>();
+
+    for (const row of rows) {
+      const key = row.patient?.id || `name:${row.patientName}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.tests.push(row);
+        existing.testCount += 1;
+        existing.totalAmount += row.amount;
+      } else {
+        map.set(key, {
+          patient: row.patient,
+          patientName: row.patientName,
+          testCount: 1,
+          totalAmount: row.amount,
+          tests: [row],
+        });
+      }
+    }
+
+    const groups = [...map.values()];
+    const sortBy = query.sortBy ?? LabInvestigationsSortBy.createdAt;
+    const order = query.sortOrder ?? SortOrder.desc;
+    const dir = order === SortOrder.asc ? 1 : -1;
+
+    groups.sort((a, b) => {
+      switch (sortBy) {
+        case LabInvestigationsSortBy.patientName:
+          return a.patientName.localeCompare(b.patientName) * dir;
+        case LabInvestigationsSortBy.amount:
+          return (a.totalAmount - b.totalAmount) * dir;
+        case LabInvestigationsSortBy.testName:
+          return (
+            (a.tests[0]?.testName ?? '').localeCompare(
+              b.tests[0]?.testName ?? '',
+            ) * dir
+          );
+        case LabInvestigationsSortBy.status:
+          return (
+            (a.tests[0]?.status ?? '').localeCompare(b.tests[0]?.status ?? '') *
+            dir
+          );
+        case LabInvestigationsSortBy.createdAt:
+        default: {
+          const aTime = Math.max(
+            ...a.tests.map((t) => new Date(t.createdAt).getTime()),
+          );
+          const bTime = Math.max(
+            ...b.tests.map((t) => new Date(t.createdAt).getTime()),
+          );
+          return (aTime - bTime) * dir;
+        }
+      }
+    });
+
+    for (const g of groups) {
+      g.tests = this.sortRows(g.tests, {
+        ...query,
+        sortBy: LabInvestigationsSortBy.createdAt,
+        sortOrder: SortOrder.desc,
+      });
+    }
+
+    return groups;
   }
 
   private async fetchAllRows(
@@ -173,13 +314,7 @@ export class LabInvestigationsService {
     if (query.departmentId) {
       and.push({
         OR: [
-          {
-            order: {
-              invoiceItem: {
-                service: { departmentId: query.departmentId },
-              },
-            },
-          },
+          { order: { wardId: query.departmentId } },
           { order: { patient: { wardId: query.departmentId } } },
         ],
       });
@@ -207,6 +342,11 @@ export class LabInvestigationsService {
   ): Prisma.LabRequestWhereInput | null {
     if (query.categoryId) return null;
 
+    if (query.status?.trim()) {
+      const mapped = mapOrderStatusToRequestStatus(query.status);
+      if (mapped === 'skip') return null;
+    }
+
     const and: Prisma.LabRequestWhereInput[] = [
       { createdAt: { gte: from, lte: to } },
       { invoiceItem: { labOrder: null } },
@@ -227,19 +367,16 @@ export class LabInvestigationsService {
     }
 
     if (query.status?.trim()) {
-      and.push({
-        status: query.status.trim() as LabRequestStatus,
-      });
+      const mapped = mapOrderStatusToRequestStatus(query.status);
+      if (mapped && mapped !== 'skip') {
+        and.push({ status: mapped });
+      }
     }
 
     if (query.departmentId) {
       and.push({
         OR: [
-          {
-            invoiceItem: {
-              service: { departmentId: query.departmentId },
-            },
-          },
+          { wardId: query.departmentId },
           { patient: { wardId: query.departmentId } },
         ],
       });
@@ -272,6 +409,7 @@ export class LabInvestigationsService {
         },
         order: {
           include: {
+            ward: { select: { id: true, name: true } },
             patient: {
               select: {
                 ...patientNameFieldsSelect,
@@ -290,7 +428,6 @@ export class LabInvestigationsService {
                   select: {
                     id: true,
                     name: true,
-                    department: { select: { id: true, name: true } },
                   },
                 },
               },
@@ -305,10 +442,7 @@ export class LabInvestigationsService {
       const invoiceItem = item.order.invoiceItem;
       const sampleCollected =
         !!item.sample || !!item.order.sampleCollectedAt;
-      const department = this.resolveDepartment(
-        invoiceItem?.service?.department ?? null,
-        patient.ward,
-      );
+      const department = this.resolveWard(item.order.ward, patient.ward);
       const amount =
         item.testVersion.test.price ?? Number(invoiceItem?.unitPrice ?? 0);
 
@@ -354,6 +488,7 @@ export class LabInvestigationsService {
     const requests = await this.prisma.labRequest.findMany({
       where,
       include: {
+        ward: { select: { id: true, name: true } },
         patient: {
           select: {
             ...patientNameFieldsSelect,
@@ -367,7 +502,6 @@ export class LabInvestigationsService {
               select: {
                 id: true,
                 name: true,
-                department: { select: { id: true, name: true } },
               },
             },
           },
@@ -380,10 +514,7 @@ export class LabInvestigationsService {
       const invoiceItem = req.invoiceItem;
       const testName =
         req.testType?.trim() || invoiceItem?.service?.name || 'Lab request';
-      const department = this.resolveDepartment(
-        invoiceItem?.service?.department ?? null,
-        patient.ward,
-      );
+      const department = this.resolveWard(req.ward, patient.ward);
       const amount =
         Number(invoiceItem?.unitPrice ?? 0) * (invoiceItem?.quantity ?? 1);
       const sampleCollected = req.status === LabRequestStatus.COLLECTED;
@@ -418,12 +549,13 @@ export class LabInvestigationsService {
     });
   }
 
-  private resolveDepartment(
-    serviceDept: DepartmentRef,
-    ward: { id: string; name: string } | null | undefined,
-  ): DepartmentRef {
-    if (serviceDept) return serviceDept;
-    if (ward) return { id: ward.id, name: ward.name };
+  /** Prefer ward stamped on the order/request; fall back to patient's current ward. */
+  private resolveWard(
+    requestWard: WardRef | undefined,
+    patientWard: WardRef | undefined,
+  ): WardRef {
+    if (requestWard) return { id: requestWard.id, name: requestWard.name };
+    if (patientWard) return { id: patientWard.id, name: patientWard.name };
     return null;
   }
 
