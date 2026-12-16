@@ -96,7 +96,7 @@ Copy `.env.example` to `.env`. Do not commit `.env`. Production boot **refuses**
 | `APPOINTMENT_REMINDER_TIMEZONE` | Cron timezone. Default `Africa/Lagos` |
 | `RESEND_API_KEY`, `RESEND_FROM` | Email from the verified domain. Unset key means mail is skipped and password-reset codes are only stored |
 | `TERMII_API_KEY`, `TERMII_BASE_URL`, `TERMII_SENDER_ID`, `TERMII_CHANNEL`, `TERMII_TYPE` | Appointment SMS |
-| `FIREBASE_SERVICE_ACCOUNT_PATH` | FCM credentials. Default `./firebase-service-account.json`. Missing file means pushes are skipped |
+| `FIREBASE_SERVICE_ACCOUNT_PATH` / `FIREBASE_SERVICE_ACCOUNT_JSON` / `FIREBASE_SERVICE_ACCOUNT_BASE64` | FCM credentials. JSON env is preferred on Coolify because the service-account file is not copied into the Docker image. Missing credentials means pushes are skipped |
 | `PATIENT_PORTAL_SYSTEM_STAFF_ID` | Staff id stored as `createdBy` when the patient app writes an appointment |
 | `HTTP_JSON_BODY_LIMIT` | JSON body size. Default `10mb` |
 | `HTTP_REQUEST_TIMEOUT_MS` | Socket timeout. `0` disables it (needed for large installer uploads) |

@@ -108,9 +108,11 @@ export class MailService {
     const result = await this.send({ to, subject, text, html });
 
     if (result.status === 'SKIPPED_CONFIG') {
+      const includeCode = process.env.NODE_ENV !== 'production';
       this.logger.warn(
         `Resend not configured; password reset email not sent. recipient=${to}. ` +
-          `Code is stored in StaffPasswordReset for admin to share with staff. code=${code}`,
+          `Code is stored in StaffPasswordReset for admin to share with staff.` +
+          (includeCode ? ` code=${code}` : ''),
       );
       return;
     }

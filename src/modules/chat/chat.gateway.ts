@@ -14,6 +14,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { resolveJwtSecret } from '../../common/security/jwt-secret';
+import { corsOriginOption } from '../../common/security/cors-origins';
 import { StaffService } from '../staff/staff.service';
 import { ChatService } from './chat.service';
 import { SendMessageDto } from './dto/send-message.dto';
@@ -45,7 +46,27 @@ const convRoom = (id: string) => `conv:${id}`;
 const ticketRoom = (id: string) => `ticket:${id}`;
 
 @WebSocketGateway({
-  cors: { origin: '*' },
+  cors: {
+    origin: (
+      origin: string | undefined,
+      callback: (err: Error | null, allow?: boolean) => void,
+    ) => {
+      const allowed = corsOriginOption();
+      if (allowed === true) {
+        callback(null, true);
+        return;
+      }
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      if (allowed === false) {
+        callback(null, false);
+        return;
+      }
+      callback(null, allowed.includes(origin));
+    },
+  },
   namespace: '/',
 })
 export class ChatGateway

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -18,6 +19,7 @@ import {
   AllowPendingDevice,
   Public,
 } from '../../common/decorators';
+import { Throttle } from '@nestjs/throttler';
 import { PatientActivatePasswordDto, PatientActivateRequestDto, PatientActivateVerifyDto } from './dto/patient-activate.dto';
 import { PatientDeviceKeyDto } from './dto/patient-device-key.dto';
 import { PatientForgotPasswordRequestDto, PatientForgotPasswordResetDto } from './dto/patient-forgot-password.dto';
@@ -32,6 +34,7 @@ export class PatientAuthController {
   constructor(private readonly patientAuthService: PatientAuthService) {}
 
   @Public()
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post('activate/request')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -45,6 +48,7 @@ export class PatientAuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @Post('activate/verify')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -91,11 +95,12 @@ export class PatientAuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
-      'Patient login with phone number and password. A verified phone signs in directly. An unverified phone must also send the device proof from activate/verify.',
+      'Patient login with phone number and password. A verified phone signs in directly. An unverified phone must also send the device proof from activate/verify. The QA patient skips device verification.',
   })
   @ApiResponse({
     status: 200,
@@ -108,6 +113,7 @@ export class PatientAuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('forgot-password/request')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Send a reset code when phone and date of birth match an activated account' })
@@ -116,6 +122,7 @@ export class PatientAuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('forgot-password/reset')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Replace the password with a valid reset code and open a session' })
@@ -156,5 +163,20 @@ export class PatientAuthController {
   @ApiResponse({ status: 204, description: 'Logged out' })
   logout(@Request() req: { user: PatientJwtPayload }) {
     return this.patientAuthService.logout(req.user);
+  }
+
+  @Delete('account')
+  @AccountTypes(PATIENT_ACCOUNT_TYPE)
+  @AllowPendingDevice()
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary:
+      'Delete the patient portal login (App Store account deletion). Clinical records stay with the hospital.',
+  })
+  @ApiResponse({ status: 204, description: 'Portal account deleted' })
+  @ApiResponse({ status: 401, description: 'Missing or invalid token' })
+  deleteAccount(@Request() req: { user: PatientJwtPayload }) {
+    return this.patientAuthService.deleteAccount(req.user);
   }
 }

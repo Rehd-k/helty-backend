@@ -1,4 +1,6 @@
 import { createHash, randomBytes, randomInt } from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   BadRequestException,
   ConflictException,
@@ -189,6 +191,12 @@ export class PatientAuthService {
     const matches = await bcrypt.compare(dto.password, patient.password);
     if (!matches) {
       throw new BadRequestException(INVALID_LOGIN_MESSAGE);
+    }
+
+    // QA / store-review account: phone + password is enough on every device.
+    if (isDeviceVerificationExempt(patient.patientId)) {
+      const device = await this.upsertApprovedDevice(patient.id, dto);
+      return this.issueSession(patient, device.id);
     }
 
     try {
@@ -404,6 +412,60 @@ export class PatientAuthService {
           fcmToken: null,
         },
       });
+    }
+  }
+
+  /**
+   * App Store 5.1.1(v): remove portal credentials and devices.
+   * Keeps the clinical Patient row (medical/billing retention).
+   */
+  async deleteAccount(user: PatientJwtPayload) {
+    this.assertPatientToken(user);
+
+    const patient = await this.prisma.patient.findUnique({
+      where: { id: user.sub },
+      select: { id: true, patientId: true, avatarUrl: true },
+    });
+    if (!patient?.patientId) {
+      throw new NotFoundException('Patient not found');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.patientDevice.deleteMany({ where: { patientId: patient.id } }),
+      this.prisma.patientPortalOtp.deleteMany({
+        where: { patientId: patient.id },
+      }),
+      this.prisma.patientCyclePeriod.deleteMany({
+        where: { patientId: patient.id },
+      }),
+      this.prisma.patientCycleSettings.deleteMany({
+        where: { patientId: patient.id },
+      }),
+      this.prisma.patient.update({
+        where: { id: patient.id },
+        data: {
+          password: null,
+          portalActivatedAt: null,
+          avatarUrl: null,
+        },
+      }),
+    ]);
+
+    this.deleteAvatarFilesIfPresent(patient.id);
+  }
+
+  private deleteAvatarFilesIfPresent(patientId: string) {
+    try {
+      const dir = path.join(process.cwd(), 'uploads', 'patients', patientId);
+      const filePath = path.join(dir, 'avatar.jpg');
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+      if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {
+        fs.rmdirSync(dir);
+      }
+    } catch {
+      // Best-effort: portal credentials are already cleared.
     }
   }
 

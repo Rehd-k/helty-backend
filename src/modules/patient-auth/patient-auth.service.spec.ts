@@ -23,6 +23,7 @@ describe('PatientAuthService', () => {
       create: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
+      deleteMany: jest.fn(),
     },
     patientPortalOtp: {
       count: jest.fn(),
@@ -31,6 +32,13 @@ describe('PatientAuthService', () => {
       findFirst: jest.fn(),
       findMany: jest.fn(),
       update: jest.fn(),
+      deleteMany: jest.fn(),
+    },
+    patientCyclePeriod: {
+      deleteMany: jest.fn(),
+    },
+    patientCycleSettings: {
+      deleteMany: jest.fn(),
     },
     $transaction: jest.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
   } as unknown as PrismaService;
@@ -131,6 +139,105 @@ describe('PatientAuthService', () => {
     expect(result.refreshToken).toEqual(expect.any(String));
     expect(result.patient).not.toHaveProperty('password');
     expect(result.device.status).toBe(PatientDeviceStatus.APPROVED);
+  });
+
+  it('lets the QA patient sign in from a new phone with only phone and password', async () => {
+    prisma.patient.findMany = jest.fn().mockResolvedValue([
+      {
+        ...patientRecord(),
+        id: 'uuid-qa',
+        patientId: 'Q4CMEZM8',
+        phoneNumber: '08367353834',
+      },
+    ]);
+    prisma.patientDevice.findUnique = jest.fn().mockResolvedValue(null);
+    prisma.patientDevice.create = jest.fn().mockResolvedValue({
+      ...approvedDevice,
+      deviceKey: 'review-phone',
+    });
+    prisma.patientDevice.update = jest.fn().mockResolvedValue({
+      ...approvedDevice,
+      deviceKey: 'review-phone',
+    });
+
+    const result = await service.login({
+      phoneNumber: '08367353834',
+      password,
+      deviceKey: 'review-phone',
+      platform: 'ios',
+      deviceLabel: 'Review iPhone',
+    });
+
+    expect(result.accessToken).toBe('signed-token');
+    expect(result.device.status).toBe(PatientDeviceStatus.APPROVED);
+    expect(prisma.patientDevice.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          patientId: 'uuid-qa',
+          deviceKey: 'review-phone',
+          status: PatientDeviceStatus.APPROVED,
+        }),
+      }),
+    );
+    expect(jwtService.sign).toHaveBeenCalledWith({
+      sub: 'uuid-qa',
+      patientId: 'Q4CMEZM8',
+      accountType: 'PATIENT',
+      deviceId: 'device-1',
+    });
+  });
+
+  it('lets the QA patient sign in when this phone is still pending', async () => {
+    prisma.patient.findMany = jest.fn().mockResolvedValue([
+      {
+        ...patientRecord(),
+        id: 'uuid-qa',
+        patientId: 'q4cmezm8',
+        phoneNumber: '08367353834',
+      },
+    ]);
+    prisma.patientDevice.findUnique = jest.fn().mockResolvedValue({
+      ...approvedDevice,
+      patientId: 'uuid-qa',
+      status: PatientDeviceStatus.PENDING,
+      approvedAt: null,
+    });
+    prisma.patientDevice.update = jest.fn().mockResolvedValue(approvedDevice);
+
+    const result = await service.login({
+      phoneNumber: '08367353834',
+      password,
+      deviceKey: 'key-1',
+    });
+
+    expect(result.accessToken).toBe('signed-token');
+    expect(prisma.patientDevice.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: PatientDeviceStatus.APPROVED,
+        }),
+      }),
+    );
+  });
+
+  it('still rejects a wrong password for the QA patient', async () => {
+    prisma.patient.findMany = jest.fn().mockResolvedValue([
+      {
+        ...patientRecord(),
+        id: 'uuid-qa',
+        patientId: 'Q4CMEZM8',
+        phoneNumber: '08367353834',
+      },
+    ]);
+
+    await expect(
+      service.login({
+        phoneNumber: '08367353834',
+        password: 'not-the-password',
+        deviceKey: 'review-phone',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.patientDevice.create).not.toHaveBeenCalled();
   });
 
   it('requires a code again when the device is new or belongs to someone else', async () => {
@@ -470,6 +577,44 @@ describe('PatientAuthService', () => {
         refreshTokenHash: null,
         refreshTokenExpiresAt: null,
         fcmToken: null,
+      },
+    });
+  });
+
+  it('deleteAccount clears portal credentials and devices', async () => {
+    prisma.patient.findUnique = jest.fn().mockResolvedValue({
+      id: 'uuid-1',
+      patientId: 'AB12CD34',
+      avatarUrl: null,
+    });
+    prisma.patientDevice.deleteMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.patientPortalOtp.deleteMany = jest
+      .fn()
+      .mockResolvedValue({ count: 0 });
+    prisma.patientCyclePeriod.deleteMany = jest
+      .fn()
+      .mockResolvedValue({ count: 0 });
+    prisma.patientCycleSettings.deleteMany = jest
+      .fn()
+      .mockResolvedValue({ count: 0 });
+    prisma.patient.update = jest.fn().mockResolvedValue({});
+
+    await service.deleteAccount({
+      sub: 'uuid-1',
+      patientId: 'AB12CD34',
+      accountType: 'PATIENT',
+      deviceId: 'device-1',
+    });
+
+    expect(prisma.patientDevice.deleteMany).toHaveBeenCalledWith({
+      where: { patientId: 'uuid-1' },
+    });
+    expect(prisma.patient.update).toHaveBeenCalledWith({
+      where: { id: 'uuid-1' },
+      data: {
+        password: null,
+        portalActivatedAt: null,
+        avatarUrl: null,
       },
     });
   });

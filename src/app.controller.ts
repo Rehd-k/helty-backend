@@ -1,12 +1,11 @@
-import { Body, Controller, Get, Logger, Post, Render } from '@nestjs/common';
+import { Body, Controller, Get, Post, Render } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from './common/decorators';
 import { AppService } from './app.service';
 
 @Public()
 @Controller('')
 export class AppController {
-  private readonly log = new Logger(AppController.name);
-
   constructor(private readonly appService: AppService) {}
 
   @Get()
@@ -15,6 +14,13 @@ export class AppController {
     return {};
   }
 
+  @SkipThrottle()
+  @Get('health')
+  health(): { status: 'ok' } {
+    return { status: 'ok' };
+  }
+
+  @SkipThrottle()
   @Get('server-time')
   serverTime(): {
     iso: string;
@@ -26,9 +32,7 @@ export class AppController {
 
   @Public()
   @Post()
-  postHello(@Body() body: any): string {
-    this.log.log('POST / called');
-    this.log.debug('Request body: ' + JSON.stringify(body));
+  postHello(@Body() _body: unknown): string {
     return this.appService.getHello();
   }
 }

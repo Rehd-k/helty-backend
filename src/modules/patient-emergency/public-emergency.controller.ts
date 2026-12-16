@@ -17,6 +17,7 @@ import {
 } from '@nestjs/swagger';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
+import { Throttle } from '@nestjs/throttler';
 import { Public } from '../../common/decorators';
 import { CreateGuestEmergencyRequestDto } from './dto/patient-emergency.dto';
 import { EmergencyRequestStorageService } from './emergency-request-storage.service';
@@ -65,6 +66,7 @@ export class PublicEmergencyController {
 
   @Post('emergency-requests')
   @Public()
+  @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @UseInterceptors(emergencyFilesInterceptor)
   @ApiConsumes('multipart/form-data')
   @HttpCode(HttpStatus.CREATED)

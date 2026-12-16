@@ -17,7 +17,6 @@ import { CreateStaffDto } from './dto/create-staff.dto';
 import { UpdateStaffDto } from './dto/update-staff.dto';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import { AccountType } from '@prisma/client';
-import { Public } from '../../common/decorators';
 import { ListStaffQueryDto } from './dto/list-staff-query.dto';
 
 @ApiTags('Staff')
@@ -25,7 +24,6 @@ import { ListStaffQueryDto } from './dto/list-staff-query.dto';
 export class StaffController {
   constructor(private readonly staffService: StaffService) {}
 
-  @Public()
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Register a new staff member' })

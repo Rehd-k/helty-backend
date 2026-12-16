@@ -88,9 +88,15 @@ function exceptionBody(exception: unknown, status: number) {
       message = exception.message;
     }
   } else if (exception instanceof Error && exception.message) {
-    message = exception.message;
+    message =
+      process.env.NODE_ENV === 'production' && status >= 500
+        ? 'Internal server error'
+        : exception.message;
   } else if (!(exception instanceof Error) && exception != null) {
-    message = String(exception);
+    message =
+      process.env.NODE_ENV === 'production' && status >= 500
+        ? 'Internal server error'
+        : String(exception);
   }
 
   return {

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './prisma/prisma.module';
 import { PatientModule } from './modules/patient/patient.module';
 import { PatientClinicalRecordsModule } from './modules/patient-clinical-records/patient-clinical-records.module';
@@ -92,6 +93,16 @@ import { DisplayModule } from './modules/display/display.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
+    }),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => {
+        const ttlSec = Number(config.get('THROTTLE_TTL')) || 60;
+        const limit = Number(config.get('THROTTLE_LIMIT')) || 120;
+        return {
+          throttlers: [{ ttl: ttlSec * 1000, limit }],
+        };
+      },
     }),
     ScheduleModule.forRoot(),
     RedisModule.register(),
@@ -192,6 +203,7 @@ import { DisplayModule } from './modules/display/display.module';
   controllers: [AppController],
   providers: [
     AppService,
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: AccessGuard },
     { provide: APP_GUARD, useClass: ApprovedDeviceGuard },

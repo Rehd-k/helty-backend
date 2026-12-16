@@ -18,6 +18,7 @@ import {
 import { buildLoginAudit } from '../../common/audit/staff-audit.describe';
 
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 
 @Injectable()
 export class AuthService {
@@ -182,12 +183,26 @@ export class AuthService {
     const row = await this.prisma.staffPasswordReset.findFirst({
       where: {
         staffId: staff.id,
-        code: normalizedCode,
         ...activeStaffPasswordResetWhere(),
       },
+      orderBy: { createdAt: 'desc' },
     });
 
-    if (!row) {
+    if (!row || row.attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
+      throw new UnauthorizedException('Invalid or expired code');
+    }
+
+    if (row.code !== normalizedCode) {
+      const attempts = row.attempts + 1;
+      await this.prisma.staffPasswordReset.update({
+        where: { id: row.id },
+        data: {
+          attempts,
+          ...(attempts >= PASSWORD_RESET_MAX_ATTEMPTS
+            ? { usedAt: new Date() }
+            : {}),
+        },
+      });
       throw new UnauthorizedException('Invalid or expired code');
     }
 

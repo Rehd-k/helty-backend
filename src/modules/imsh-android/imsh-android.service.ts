@@ -39,9 +39,14 @@ export class ImshAndroidService {
   ) {}
 
   private get expectedPassword(): string {
-    return (
-      this.config.get<string>('IMSH_ANDROID_UPLOAD_PASSWORD') ?? 'vesselinc'
-    );
+    const configured = this.config
+      .get<string>('IMSH_ANDROID_UPLOAD_PASSWORD')
+      ?.trim();
+    if (configured) return configured;
+    if (process.env.NODE_ENV === 'production') {
+      return '';
+    }
+    return 'vesselinc';
   }
 
   private sessionDir(uploadId: string): string {
@@ -276,7 +281,11 @@ export class ImshAndroidService {
     const provided =
       (typeof bodyPassword === 'string' ? bodyPassword.trim() : '') ||
       (typeof headerPassword === 'string' ? headerPassword.trim() : '');
-    if (!provided || provided !== this.expectedPassword) {
+    if (
+      !this.expectedPassword ||
+      !provided ||
+      provided !== this.expectedPassword
+    ) {
       throw new ForbiddenException('Invalid upload password');
     }
   }

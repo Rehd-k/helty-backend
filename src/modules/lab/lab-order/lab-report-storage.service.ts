@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { buildSignedLabReportQuery } from '../../../common/security/lab-report-url';
 
 const FILENAME_RE = /^[a-f0-9]{32,64}\.pdf$/i;
 
@@ -50,7 +51,7 @@ export class LabReportStorageService {
         'PUBLIC_API_BASE_URL is required to publish lab report links for WhatsApp.',
       );
     }
-    return `${base}/uploads/lab-reports/${filename}`;
+    return `${base}/uploads/lab-reports/${filename}${buildSignedLabReportQuery(filename)}`;
   }
 
   findCached(

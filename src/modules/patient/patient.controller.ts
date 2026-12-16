@@ -13,7 +13,7 @@ import {
   Logger,
   Req,
 } from '@nestjs/common';
-import { AccountTypes, Public } from '../../common/decorators';
+import { AccountTypes } from '../../common/decorators';
 import { PatientService } from './patient.service';
 import { PatientChartService } from './patient-chart.service';
 import { InvoiceService } from '../invoice/invoice.service';
@@ -131,7 +131,6 @@ export class PatientController {
     );
   }
 
-  @Public()
   @Get()
   @ApiOperation({ summary: 'Get all patients with pagination' })
   @ApiResponse({

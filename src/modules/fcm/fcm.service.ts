@@ -47,6 +47,43 @@ export class FcmService implements OnModuleInit {
       return;
     }
 
+    try {
+      const serviceAccount = this.loadServiceAccount();
+      if (!serviceAccount) {
+        this.logger.warn(
+          'Firebase service account is not configured; FCM pushes will be skipped. Set FIREBASE_SERVICE_ACCOUNT_JSON or FIREBASE_SERVICE_ACCOUNT_PATH.',
+        );
+        return;
+      }
+      initializeApp({
+        credential: cert(serviceAccount),
+      });
+      this.ready = true;
+      this.logger.log(
+        `Firebase Admin initialized for FCM project=${serviceAccount.projectId ?? 'unknown'}`,
+      );
+    } catch (err) {
+      this.logger.error(
+        `Failed to initialize Firebase Admin: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  private loadServiceAccount(): ServiceAccount | null {
+    const inline = this.config.get<string>('FIREBASE_SERVICE_ACCOUNT_JSON')?.trim();
+    if (inline) {
+      return JSON.parse(inline) as ServiceAccount;
+    }
+
+    const b64 = this.config
+      .get<string>('FIREBASE_SERVICE_ACCOUNT_BASE64')
+      ?.trim();
+    if (b64) {
+      return JSON.parse(Buffer.from(b64, 'base64').toString('utf8')) as ServiceAccount;
+    }
+
     const configured =
       this.config.get<string>('FIREBASE_SERVICE_ACCOUNT_PATH')?.trim() ||
       './firebase-service-account.json';
@@ -55,28 +92,9 @@ export class FcmService implements OnModuleInit {
       : path.resolve(process.cwd(), configured);
 
     if (!fs.existsSync(resolved)) {
-      this.logger.warn(
-        `Firebase service account not found at ${resolved}; FCM pushes will be skipped.`,
-      );
-      return;
+      return null;
     }
-
-    try {
-      const serviceAccount = JSON.parse(
-        fs.readFileSync(resolved, 'utf8'),
-      ) as ServiceAccount;
-      initializeApp({
-        credential: cert(serviceAccount),
-      });
-      this.ready = true;
-      this.logger.log('Firebase Admin initialized for FCM');
-    } catch (err) {
-      this.logger.error(
-        `Failed to initialize Firebase Admin: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
+    return JSON.parse(fs.readFileSync(resolved, 'utf8')) as ServiceAccount;
   }
 
   isConfigured(): boolean {
@@ -173,14 +191,29 @@ export class FcmService implements OnModuleInit {
         ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
       },
       data: payload.data,
-      android: payload.imageUrl
-        ? { notification: { imageUrl: payload.imageUrl } }
-        : undefined,
-      apns: payload.imageUrl
-        ? {
-            fcmOptions: { imageUrl: payload.imageUrl },
-          }
-        : undefined,
+      android: {
+        priority: 'high',
+        notification: {
+          channelId: 'imsh_high_importance',
+          sound: 'default',
+          ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
+        },
+      },
+      apns: {
+        headers: {
+          'apns-priority': '10',
+          'apns-push-type': 'alert',
+        },
+        payload: {
+          aps: {
+            sound: 'default',
+            badge: 1,
+          },
+        },
+        ...(payload.imageUrl
+          ? { fcmOptions: { imageUrl: payload.imageUrl } }
+          : {}),
+      },
     };
 
     try {

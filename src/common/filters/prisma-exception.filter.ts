@@ -12,7 +12,10 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     logException(this.logger, host, exception, 400);
 
     // map common errors
-    let message = exception.message;
+    let message =
+      process.env.NODE_ENV === 'production'
+        ? 'Request could not be completed'
+        : exception.message;
     if (exception.code === 'P2002') {
       // unique constraint failed
       message = 'Duplicate value violates unique constraint';
