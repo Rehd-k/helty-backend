@@ -103,7 +103,7 @@ import { DisplayModule } from './modules/display/display.module';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
         const ttlSec = Number(config.get('THROTTLE_TTL')) || 60;
-        const limit = Number(config.get('THROTTLE_LIMIT')) || 120;
+        const limit = Number(config.get('THROTTLE_LIMIT')) || 100_000;
         return {
           throttlers: [{ ttl: ttlSec * 1000, limit }],
           errorMessage:

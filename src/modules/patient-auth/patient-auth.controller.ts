@@ -19,7 +19,6 @@ import {
   AllowPendingDevice,
   Public,
 } from '../../common/decorators';
-import { Throttle } from '@nestjs/throttler';
 import { PatientActivatePasswordDto, PatientActivateRequestDto, PatientActivateVerifyDto } from './dto/patient-activate.dto';
 import { PatientDeviceKeyDto } from './dto/patient-device-key.dto';
 import { PatientForgotPasswordRequestDto, PatientForgotPasswordResetDto } from './dto/patient-forgot-password.dto';
@@ -34,7 +33,6 @@ export class PatientAuthController {
   constructor(private readonly patientAuthService: PatientAuthService) {}
 
   @Public()
-  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @Post('activate/request')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -48,7 +46,6 @@ export class PatientAuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @Post('activate/verify')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -95,7 +92,6 @@ export class PatientAuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 8, ttl: 60_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -113,7 +109,6 @@ export class PatientAuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('forgot-password/request')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Send a reset code when phone and date of birth match an activated account' })
@@ -122,7 +117,6 @@ export class PatientAuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('forgot-password/reset')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Replace the password with a valid reset code and open a session' })
