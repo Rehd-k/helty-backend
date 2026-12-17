@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './prisma/prisma.module';
 import { PatientModule } from './modules/patient/patient.module';
 import { PatientClinicalRecordsModule } from './modules/patient-clinical-records/patient-clinical-records.module';
@@ -37,7 +36,6 @@ import {
   JwtAuthGuard,
   AccessGuard,
   ApprovedDeviceGuard,
-  StaffAwareThrottlerGuard,
 } from './common/guards';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -98,18 +96,6 @@ import { DisplayModule } from './modules/display/display.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-    }),
-    ThrottlerModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => {
-        const ttlSec = Number(config.get('THROTTLE_TTL')) || 60;
-        const limit = Number(config.get('THROTTLE_LIMIT')) || 100_000;
-        return {
-          throttlers: [{ ttl: ttlSec * 1000, limit }],
-          errorMessage:
-            'Too many requests. Please wait a few seconds and try again.',
-        };
-      },
     }),
     ScheduleModule.forRoot(),
     RedisModule.register(),
@@ -210,7 +196,6 @@ import { DisplayModule } from './modules/display/display.module';
   controllers: [AppController],
   providers: [
     AppService,
-    { provide: APP_GUARD, useClass: StaffAwareThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: AccessGuard },
     { provide: APP_GUARD, useClass: ApprovedDeviceGuard },

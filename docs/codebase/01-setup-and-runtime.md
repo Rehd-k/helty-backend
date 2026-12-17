@@ -111,7 +111,7 @@ Copy `.env.example` to `.env`. Do not commit `.env`. Production boot **refuses**
 | `MEDICATION_ALERT_CRON_ENABLED` | `false` turns off inpatient dose-alert sync |
 | `SEED_DATA_DIR`, `SEED_PROFILE` | Seed file location |
 
-`CORS_ORIGIN` and `THROTTLE_LIMIT` / `THROTTLE_TTL` appear in `.env.example`. The application does not read them. `main.ts` calls `enableCors({})`, which allows every origin. `@nestjs/throttler` is a dependency and is not registered in `AppModule`.
+`CORS_ORIGIN` appears in `.env.example`. The application does not read it. `main.ts` calls `enableCors({})`, which allows every origin. There is no global HTTP rate limiter. Patient portal OTP issuance still allows 5 codes per patient per hour.
 
 ## Docker
 

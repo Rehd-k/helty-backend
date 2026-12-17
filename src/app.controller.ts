@@ -1,5 +1,4 @@
 import { Body, Controller, Get, Post, Render } from '@nestjs/common';
-import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from './common/decorators';
 import { AppService } from './app.service';
 
@@ -14,13 +13,11 @@ export class AppController {
     return {};
   }
 
-  @SkipThrottle()
   @Get('health')
   health(): { status: 'ok' } {
     return { status: 'ok' };
   }
 
-  @SkipThrottle()
   @Get('server-time')
   serverTime(): {
     iso: string;
