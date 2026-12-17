@@ -225,6 +225,31 @@ export class LabOrderService {
       const { from, to } = parseDateRange(query.fromDate, query.toDate);
       where.createdAt = { gte: from, lte: to };
     }
+    const search = query.search?.trim();
+    if (search) {
+      const needle = { contains: search, mode: 'insensitive' as const };
+      where.OR = [
+        { id: needle },
+        {
+          patient: {
+            OR: [
+              { patientId: needle },
+              { firstName: needle },
+              { otherName: needle },
+              { surname: needle },
+            ],
+          },
+        },
+        { ward: { name: needle } },
+        {
+          items: {
+            some: {
+              testVersion: { test: { name: needle } },
+            },
+          },
+        },
+      ];
+    }
 
     const skip = query.skip ?? 0;
     const take = query.take ?? 20;

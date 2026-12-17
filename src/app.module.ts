@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { PrismaModule } from './prisma/prisma.module';
 import { PatientModule } from './modules/patient/patient.module';
 import { PatientClinicalRecordsModule } from './modules/patient-clinical-records/patient-clinical-records.module';
@@ -33,7 +33,12 @@ import { DepartmentModule } from './modules/department/department.module';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { LocalTimestampInterceptor } from './common/interceptors/local-timestamp.interceptor';
 import { StaffAuditInterceptor } from './common/interceptors/staff-audit.interceptor';
-import { JwtAuthGuard, AccessGuard, ApprovedDeviceGuard } from './common/guards';
+import {
+  JwtAuthGuard,
+  AccessGuard,
+  ApprovedDeviceGuard,
+  StaffAwareThrottlerGuard,
+} from './common/guards';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { InvoiceModule } from './modules/invoice/invoice.module';
@@ -101,6 +106,8 @@ import { DisplayModule } from './modules/display/display.module';
         const limit = Number(config.get('THROTTLE_LIMIT')) || 120;
         return {
           throttlers: [{ ttl: ttlSec * 1000, limit }],
+          errorMessage:
+            'Too many requests. Please wait a few seconds and try again.',
         };
       },
     }),
@@ -203,7 +210,7 @@ import { DisplayModule } from './modules/display/display.module';
   controllers: [AppController],
   providers: [
     AppService,
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: StaffAwareThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: AccessGuard },
     { provide: APP_GUARD, useClass: ApprovedDeviceGuard },

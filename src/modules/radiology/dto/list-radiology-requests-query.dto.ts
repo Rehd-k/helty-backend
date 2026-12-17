@@ -1,4 +1,4 @@
-import { IsOptional, IsEnum, IsUUID } from 'class-validator';
+import { IsOptional, IsEnum, IsUUID, IsString, MaxLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { RadiologyRequestStatus } from '@prisma/client';
 import { DateRangeSkipTakeDto } from '../../../common/dto/date-range.dto';
@@ -18,4 +18,12 @@ export class ListRadiologyRequestsQueryDto extends DateRangeSkipTakeDto {
   @IsUUID()
   @IsOptional()
   patientId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Search patient name or hospital number.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  search?: string;
 }

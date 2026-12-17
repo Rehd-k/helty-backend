@@ -955,15 +955,21 @@ export class PharmacyDashboardService {
   }
 
   async getDispenseHistory(q: PharmacyDashboardQueryDto) {
-    const { from, to } = this.getDateWindow(q);
     const skip = Math.max(0, q.skip ?? 0);
     const take = Math.min(Math.max(1, q.take ?? 20), 100);
     const patientQuery = q.patientQuery?.trim();
+    const hasFrom = Boolean(q.fromDate && String(q.fromDate).trim());
+    const hasTo = Boolean(q.toDate && String(q.toDate).trim());
+    const unbounded = !hasFrom && !hasTo;
+    const window = unbounded ? null : this.getDateWindow(q);
+    const dispensedAt: Prisma.DateTimeNullableFilter = unbounded
+      ? { not: null }
+      : { not: null, gte: window!.from, lte: window!.to };
 
     const where: Prisma.InvoiceItemWhereInput = {
       settled: true,
       drugId: { not: null },
-      dispensedAt: { not: null, gte: from, lte: to },
+      dispensedAt,
       ...(q.drugId ? { drugId: q.drugId } : {}),
       ...(patientQuery
         ? {
@@ -1048,7 +1054,9 @@ export class PharmacyDashboardService {
       total,
       skip,
       take,
-      window: { from: from.toISOString(), to: to.toISOString() },
+      window: window
+        ? { from: window.from.toISOString(), to: window.to.toISOString() }
+        : { from: null, to: null },
     };
   }
 }

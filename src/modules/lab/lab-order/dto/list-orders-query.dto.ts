@@ -6,6 +6,8 @@ import {
   Min,
   Max,
   IsDateString,
+  IsString,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
@@ -21,6 +23,15 @@ export class ListOrdersQueryDto {
   @IsOptional()
   @IsEnum(LabOrderStatus)
   status?: LabOrderStatus;
+
+  @ApiPropertyOptional({
+    description:
+      'Search patient name, hospital number, order id, ward, or test name.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  search?: string;
 
   @ApiPropertyOptional({
     description:

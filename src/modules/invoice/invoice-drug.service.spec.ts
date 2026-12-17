@@ -634,6 +634,41 @@ describe('InvoiceDrugService', () => {
     );
   });
 
+  it('findAllDrugInvoices skips the date window when both dates are omitted', async () => {
+    const prisma: any = {
+      invoice: {
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
+    };
+    const service = createDrugService(prisma);
+
+    await service.findAllDrugInvoices({ query: 'Ada' });
+
+    const where = prisma.invoice.findMany.mock.calls[0][0].where;
+    expect(where.updatedAt).toBeUndefined();
+  });
+
+  it('findAllDrugInvoices keeps the date window when a date is present', async () => {
+    const prisma: any = {
+      invoice: {
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
+    };
+    const service = createDrugService(prisma);
+
+    await service.findAllDrugInvoices({ fromDate: '2026-12-01' });
+
+    const where = prisma.invoice.findMany.mock.calls[0][0].where;
+    expect(where.updatedAt).toEqual(
+      expect.objectContaining({
+        gte: expect.any(Date),
+        lte: expect.any(Date),
+      }),
+    );
+  });
+
   it('returnDrugInvoiceItem throws NotFound when invoice has no drug items', async () => {
     const prisma: any = {
       invoiceItem: { count: jest.fn().mockResolvedValue(0) },

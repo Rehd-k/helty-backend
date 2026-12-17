@@ -204,17 +204,19 @@ export class InvoiceDrugService {
     },
   ) {
     const { skip = 0, take = 20, fromDate, toDate, query, category } = params;
-    const { from, to } = parseDateRange(fromDate, toDate);
-
-    const updatedAt: Prisma.DateTimeFilter = { gte: from, lte: to };
+    const hasFrom = Boolean(fromDate && String(fromDate).trim());
+    const hasTo = Boolean(toDate && String(toDate).trim());
     const q = query?.trim();
     let where: Prisma.InvoiceWhereInput = {
-      updatedAt,
       status: { not: InvoiceStatus.DELETED },
       invoiceItems: {
         some: { drugId: { not: null } },
       },
     };
+    if (hasFrom || hasTo) {
+      const { from, to } = parseDateRange(fromDate, toDate);
+      where.updatedAt = { gte: from, lte: to };
+    }
 
     if (q) {
       const needle = { contains: q, mode: 'insensitive' as const };

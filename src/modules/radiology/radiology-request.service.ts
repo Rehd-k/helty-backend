@@ -286,6 +286,7 @@ export class RadiologyRequestService {
       status,
       fromDate,
       toDate,
+      search,
     } = query;
     const { from, to } = parseDateRange(fromDate, toDate);
 
@@ -302,6 +303,18 @@ export class RadiologyRequestService {
     if (patientId) where.patientId = patientId;
     if (encounterId) where.encounterId = encounterId;
     if (fromDate && toDate) where.createdAt = { gte: from, lte: to };
+    const needleText = search?.trim();
+    if (needleText) {
+      const needle = { contains: needleText, mode: 'insensitive' as const };
+      where.patient = {
+        OR: [
+          { patientId: needle },
+          { firstName: needle },
+          { otherName: needle },
+          { surname: needle },
+        ],
+      };
+    }
 
     const [requests, total] = await Promise.all([
       this.prisma.radiologyOrder.findMany({
