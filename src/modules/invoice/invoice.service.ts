@@ -36,6 +36,7 @@ import {
   WalletAdjustDto,
   ListInvoicesByCategoryQueryDto,
   ListInvoicePaymentsQueryDto,
+  ListWalletDepositsQueryDto,
   SplitInvoiceDto,
 } from './dto/invoice.dto';
 import { DateRangeSkipTakeDto } from '../../common/dto/date-range.dto';
@@ -65,6 +66,7 @@ import {
 } from '../../common/utils/invoice-line-total.util';
 import { deriveBillType } from '../patient-billing/patient-billing.util';
 import { staffBriefSelect } from '../../common/constants/staff-select.constants';
+import { allocateWalletDepositsFifo } from './wallet-deposit-fifo.util';
 
 function generateInvoiceHumanId(): string {
   return generateHumanReadableId(10);
@@ -3678,6 +3680,159 @@ export class InvoiceService {
       skip,
       take,
       staffSummary,
+    };
+  }
+
+  async listWalletDeposits(query: ListWalletDepositsQueryDto) {
+    const skip = Number(query.skip ?? 0);
+    const take = Number(query.take ?? 20);
+    const { from, to } = parseDateRange(query.fromDate, query.toDate);
+    const needle = query.q?.trim();
+
+    const where: Prisma.WalletTransactionWhereInput = {
+      type: WalletTransactionType.CREDIT,
+      createdAt: { gte: from, lte: to },
+      NOT: [
+        { reference: { startsWith: 'refund_item_' } },
+        { reference: { startsWith: 'invoice_soft_delete_' } },
+      ],
+      ...(needle
+        ? {
+            OR: [
+              { reference: { contains: needle, mode: 'insensitive' } },
+              {
+                wallet: {
+                  patient: {
+                    OR: [
+                      { firstName: { contains: needle, mode: 'insensitive' } },
+                      { otherName: { contains: needle, mode: 'insensitive' } },
+                      { surname: { contains: needle, mode: 'insensitive' } },
+                      { searchName: { contains: needle, mode: 'insensitive' } },
+                      { patientId: { contains: needle, mode: 'insensitive' } },
+                    ],
+                  },
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+
+    const [rows, total, allMatching] = await Promise.all([
+      this.prisma.walletTransaction.findMany({
+        where,
+        skip,
+        take,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          createdBy: { select: staffBriefSelect },
+          wallet: {
+            select: {
+              id: true,
+              patientId: true,
+              balance: true,
+              patient: { select: patientNameFieldsSelect },
+            },
+          },
+        },
+      }),
+      this.prisma.walletTransaction.count({ where }),
+      this.prisma.walletTransaction.findMany({
+        where,
+        select: { id: true, walletId: true, amount: true },
+      }),
+    ]);
+
+    const walletIds = [
+      ...new Set(allMatching.map((row) => row.walletId)),
+    ];
+    const history = walletIds.length
+      ? await this.prisma.walletTransaction.findMany({
+          where: { walletId: { in: walletIds } },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          include: {
+            invoice: { select: { id: true, invoiceID: true, status: true } },
+          },
+        })
+      : [];
+
+    const historyByWallet = new Map<string, typeof history>();
+    for (const txn of history) {
+      const list = historyByWallet.get(txn.walletId) ?? [];
+      list.push(txn);
+      historyByWallet.set(txn.walletId, list);
+    }
+
+    const allocationByTxnId = new Map<
+      string,
+      ReturnType<typeof allocateWalletDepositsFifo>
+    >();
+    for (const [walletId, txns] of historyByWallet) {
+      allocationByTxnId.set(
+        walletId,
+        allocateWalletDepositsFifo(
+          txns.map((txn) => ({
+            id: txn.id,
+            type: txn.type,
+            amount: Number(txn.amount),
+            createdAt: txn.createdAt,
+            reference: txn.reference,
+            invoiceId: txn.invoiceId,
+            invoiceNumber: txn.invoice?.invoiceID ?? null,
+          })),
+        ),
+      );
+    }
+
+    const allocationFor = (walletId: string, txnId: string) =>
+      allocationByTxnId.get(walletId)?.get(txnId) ?? {
+        usedAmount: 0,
+        remainingAmount: 0,
+        status: 'UNUSED' as const,
+        usages: [],
+      };
+
+    let collected = 0;
+    let used = 0;
+    let remaining = 0;
+    for (const row of allMatching) {
+      const allocation = allocationFor(row.walletId, row.id);
+      collected += Number(row.amount);
+      used += allocation.usedAmount;
+      remaining += allocation.remainingAmount;
+    }
+
+    return {
+      deposits: rows.map((row) => {
+        const allocation = allocationFor(row.walletId, row.id);
+        const patient = row.wallet.patient;
+        const nameFields = toPatientNameWithLegacyKey(patient, 'patientName');
+        return {
+          id: row.id,
+          amount: Number(row.amount),
+          reference: row.reference,
+          createdAt: row.createdAt,
+          walletId: row.walletId,
+          patientUuid: row.wallet.patientId,
+          patientId: patient.patientId,
+          patientName: nameFields.displayName,
+          collectedBy: row.createdBy,
+          walletBalance: Number(row.wallet.balance),
+          usedAmount: allocation.usedAmount,
+          remainingAmount: allocation.remainingAmount,
+          status: allocation.status,
+          usages: allocation.usages,
+        };
+      }),
+      total,
+      skip,
+      take,
+      summary: {
+        collected: Number(collected.toFixed(2)),
+        used: Number(used.toFixed(2)),
+        remaining: Number(remaining.toFixed(2)),
+        count: total,
+      },
     };
   }
 

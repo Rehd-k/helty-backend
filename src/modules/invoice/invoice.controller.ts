@@ -37,6 +37,7 @@ import {
   WalletAdjustDto,
   ListInvoicesByCategoryQueryDto,
   ListInvoicePaymentsQueryDto,
+  ListWalletDepositsQueryDto,
   SplitInvoiceDto,
 } from './dto/invoice.dto';
 import { SoftDeleteInvoicesDto } from './dto/soft-delete-invoices.dto';
@@ -167,6 +168,26 @@ export class InvoiceController {
   })
   listAllPayments(@Query() query: ListInvoicePaymentsQueryDto) {
     return this.invoiceService.listAllPayments(query);
+  }
+
+  @Get('wallet-deposits')
+  @AccountTypes(
+    'ACCOUNTING',
+    'ACCOUNTS',
+    'BILLING',
+    'BILLS',
+    'CMD',
+    'CMAC',
+    'SUPER_ADMIN',
+    'AUDIT',
+  )
+  @ApiOperation({
+    summary: 'List wallet deposits collected in a date range',
+    description:
+      'Returns staff wallet deposits (Credit) for the date range, defaulting to today. Each row includes FIFO used/remaining amounts and the invoices or other wallet uses that consumed the deposit.',
+  })
+  listWalletDeposits(@Query() query: ListWalletDepositsQueryDto) {
+    return this.invoiceService.listWalletDeposits(query);
   }
 
   @Get('by-service-categories')

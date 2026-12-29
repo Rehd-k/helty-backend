@@ -224,6 +224,16 @@ export class ListInvoicePaymentsQueryDto extends DateRangeSkipTakeDto {
   invoiceStatus?: string;
 }
 
+export class ListWalletDepositsQueryDto extends DateRangeSkipTakeDto {
+  @ApiPropertyOptional({
+    description:
+      'Search patient first/surname/other name, chart number, or deposit reference',
+  })
+  @IsOptional()
+  @IsString()
+  q?: string;
+}
+
 // ─── InvoiceItem DTOs ──────────────────────────────────────────────────────────
 
 export class AddInvoiceItemDto {
