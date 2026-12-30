@@ -7,7 +7,7 @@ import {
   IsString,
   Min,
 } from 'class-validator';
-import { isFloat16Array } from 'util/types';
+import { WardType } from '@prisma/client';
 
 export class CreateWardDto {
   @ApiProperty({ description: 'Ward name (e.g. Male Medical, ICU)' })
@@ -33,10 +33,10 @@ export class CreateWardDto {
 
   @ApiProperty({
     description: 'Ward type',
-    enum: ['GENERAL', 'ICU', 'ISOLATION'],
+    enum: WardType,
   })
-  @IsEnum(['GENERAL', 'ICU', 'ISOLATION'])
-  type: 'GENERAL' | 'ICU' | 'ISOLATION';
+  @IsEnum(WardType)
+  type: WardType;
 
   @ApiProperty({
     description: 'Optional department this ward belongs to',

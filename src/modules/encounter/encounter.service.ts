@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -27,6 +28,16 @@ import { labRequestWithBillingInclude } from '../lab-request/lab-request-include
 import { EncounterEditPolicyService } from './encounter-edit-policy.service';
 import { ENCOUNTER_CLINICAL_SNAPSHOT_FIELDS } from './encounter-clinical-snapshot.types';
 import { staffBriefSelect } from '../../common/constants/staff-select.constants';
+import {
+  completeAppointmentForEncounter,
+  creditRequiredMessage,
+  findQueuedCredit,
+  linkAppointmentToEncounter,
+  loadActionableAppointment,
+  releaseAppointmentForEncounter,
+  staleQueueState,
+  waitingAppointmentWhere,
+} from '../appointment/appointment-visit.util';
 
 type ProcedureConsumableEntry = {
   id?: string;
@@ -214,6 +225,14 @@ export class EncounterService {
   ) {
     await this.validatePatientAndDoctor(dto.patientId, dto.doctorId);
 
+    const requested = dto.appointmentId
+      ? await loadActionableAppointment(
+          this.prisma,
+          dto.appointmentId,
+          dto.patientId,
+        )
+      : null;
+
     const existing = await this.prisma.encounter.findFirst({
       where: {
         patientId: dto.patientId,
@@ -232,6 +251,35 @@ export class EncounterService {
       },
     });
     if (existing) {
+      if (requested && requested.visitEncounterId !== existing.id) {
+        await this.prisma.$transaction(async (tx) => {
+          const other = await tx.appointment.findFirst({
+            where: { visitEncounterId: existing.id },
+            select: { id: true },
+          });
+          const held = await tx.invoice.findFirst({
+            where: {
+              encounterId: existing.id,
+              ...(requested.queueInvoiceId
+                ? { id: requested.queueInvoiceId }
+                : {}),
+            },
+            select: { id: true },
+          });
+          if (other || !held) {
+            throw new ConflictException(
+              'Another consultation is already in progress for this patient.',
+            );
+          }
+          await linkAppointmentToEncounter(tx, {
+            appointment: requested,
+            encounterId: existing.id,
+            invoiceId: held.id,
+            doctorId: existing.doctorId,
+            actorId: req.user.sub,
+          });
+        });
+      }
       if (dto.waitingPatientId) {
         try {
           await this.prisma.waitingPatient.update({
@@ -248,19 +296,41 @@ export class EncounterService {
     const createdById = req.user.sub;
 
     const encounter = await this.prisma.$transaction(async (tx) => {
-      const consultationItem =
-        await this.invoiceService.findFirstConsumableConsultationItem(
-          tx,
-          dto.patientId,
-        );
+      // Prefer the credit an appointment is already queued on, so the
+      // vitals taken for that visit follow the patient.
+      let appointment =
+        requested ??
+        (await tx.appointment.findFirst({
+          where: { ...waitingAppointmentWhere, patientId: dto.patientId },
+          orderBy: { queuedAt: 'desc' },
+        }));
+      const queuedCredit = appointment?.queuedAt
+        ? await findQueuedCredit(tx, appointment.queueInvoiceId, dto.patientId)
+        : null;
+      if (!requested && !queuedCredit) appointment = null;
+
+      const consultationItem = queuedCredit
+        ? { invoiceId: queuedCredit.id }
+        : await this.invoiceService.findFirstConsumableConsultationItem(
+            tx,
+            dto.patientId,
+          );
       if (!consultationItem) {
         const reason =
           await this.invoiceService.getConsultationCreditBlockReason(
             tx,
             dto.patientId,
           );
-        throw new BadRequestException(reason);
+        throw new BadRequestException(
+          requested ? creditRequiredMessage(reason) : reason,
+        );
       }
+      const reset =
+        appointment && !queuedCredit
+          ? await staleQueueState(tx, consultationItem.invoiceId, {
+              keepFreshVitals: true,
+            })
+          : {};
 
       const createdEncounter = await tx.encounter.create({
         data: {
@@ -301,10 +371,20 @@ export class EncounterService {
       await tx.invoice.update({
         where: { id: consultationItem.invoiceId },
         data: {
+          ...reset,
           encounterId: createdEncounter.id,
           updatedById: req.user.sub,
         },
       });
+      if (appointment) {
+        await linkAppointmentToEncounter(tx, {
+          appointment,
+          encounterId: createdEncounter.id,
+          invoiceId: consultationItem.invoiceId,
+          doctorId: dto.doctorId,
+          actorId: req.user.sub,
+        });
+      }
       return createdEncounter;
     });
 
@@ -419,6 +499,10 @@ export class EncounterService {
         },
         admission: true,
         appointment: expandSet.has('appointment') || expandSet.has('*'),
+        visitAppointments: {
+          where: { visitEncounterId: id },
+          take: 1,
+        },
         doctorReports: { where: { encounterId: encounterBase.id } },
         prescriptions: {
           where: {
@@ -458,7 +542,14 @@ export class EncounterService {
     });
     if (!encounter) throw new NotFoundException(`Encounter "${id}" not found.`);
     const editMeta = await this.editPolicy.getEditMeta(id, staffId);
-    return { ...encounter, editMeta };
+    const { visitAppointments, ...rest } = encounter;
+    return {
+      ...rest,
+      editMeta,
+      followUpAppointmentId: encounter.appointmentId ?? null,
+      followUpAppointment: encounter.appointment ?? null,
+      visitAppointment: visitAppointments?.[0] ?? null,
+    };
   }
 
   async listEditHistory(encounterId: string) {
@@ -666,6 +757,14 @@ export class EncounterService {
           dto.editReason,
           tx,
         );
+      }
+
+      if (dto.status && dto.status !== encounter.status) {
+        if (dto.status === EncounterStatus.CANCELLED) {
+          await releaseAppointmentForEncounter(tx, id);
+        } else if (dto.status === EncounterStatus.COMPLETED) {
+          await completeAppointmentForEncounter(tx, id);
+        }
       }
 
       return tx.encounter.update({
@@ -931,6 +1030,7 @@ export class EncounterService {
       });
       if (encounter.encounterType === EncounterType.OUTPATIENT) {
         await this.invoiceService.settleConsultationItemsForEncounter(tx, id);
+        await completeAppointmentForEncounter(tx, id);
       }
       return encounter;
     });

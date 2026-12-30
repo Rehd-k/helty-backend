@@ -214,6 +214,13 @@ export class StartOutpatientEncounterDto {
   waitingPatientId?: string;
 
   @ApiPropertyOptional({
+    description: 'Appointment this encounter is being started for',
+  })
+  @IsUUID()
+  @IsOptional()
+  appointmentId?: string;
+
+  @ApiPropertyOptional({
     description: 'Staff UUID creating the record (defaults to doctorId)',
   })
   @IsUUID()

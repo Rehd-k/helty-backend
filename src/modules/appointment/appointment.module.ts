@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AppointmentService } from './appointment.service';
 import { AppointmentController } from './appointment.controller';
+import { AppointmentVisitService } from './appointment-visit.service';
+import { InvoiceModule } from '../invoice/invoice.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { MailModule } from '../mail/mail.module';
 import { SmsModule } from '../sms/sms.module';
@@ -13,6 +15,7 @@ import { AppointmentReminderScheduler } from './notification/appointment-reminde
 @Module({
   imports: [
     PrismaModule,
+    InvoiceModule,
     ConfigModule,
     MailModule,
     SmsModule,
@@ -22,6 +25,7 @@ import { AppointmentReminderScheduler } from './notification/appointment-reminde
   controllers: [AppointmentController],
   providers: [
     AppointmentService,
+    AppointmentVisitService,
     AppointmentNotificationService,
     AppointmentReminderScheduler,
   ],

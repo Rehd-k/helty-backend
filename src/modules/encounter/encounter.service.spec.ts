@@ -126,6 +126,9 @@ describe('EncounterService.complete', () => {
         status: EncounterStatus.COMPLETED,
       }),
     },
+    appointment: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
   };
 
   const prisma = {

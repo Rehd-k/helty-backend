@@ -22,7 +22,8 @@ import {
   DenyAppointmentRequestDto,
   ListAppointmentRequestsQueryDto,
 } from './dto/appointment-request.dto';
-import { DateRangeSkipTakeDto } from '../../common/dto/date-range.dto';
+import { AppointmentListQueryDto } from './dto/appointment-list.query.dto';
+import { AppointmentVisitService } from './appointment-visit.service';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AccountTypes } from '../../common/decorators';
 
@@ -35,7 +36,10 @@ const APPOINTMENT_REQUEST_ACCESS = [
 @ApiTags('Appointment')
 @Controller('appointments')
 export class AppointmentController {
-  constructor(private readonly appointmentService: AppointmentService) {}
+  constructor(
+    private readonly appointmentService: AppointmentService,
+    private readonly visitService: AppointmentVisitService,
+  ) {}
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -49,14 +53,14 @@ export class AppointmentController {
 
   @Get()
   @ApiOperation({ summary: 'Get all appointments' })
-  findAll(@Query() query: DateRangeSkipTakeDto) {
+  findAll(@Query() query: AppointmentListQueryDto) {
     return this.appointmentService.findAll(query);
   }
 
   @Get('calendar-counts')
   @ApiOperation({
     summary:
-      'Lightweight per-day appointment counts for calendar month grid (UTC date keys; same date window as GET /appointments)',
+      'Lightweight per-day appointment counts for calendar month grid (hospital-day keys; same date window as GET /appointments)',
   })
   calendarCounts(@Query() query: AppointmentCalendarCountsQueryDto) {
     return this.appointmentService.getCalendarCounts(query);
@@ -104,6 +108,20 @@ export class AppointmentController {
     @Req() req: { user: { sub: string } },
   ) {
     return this.appointmentService.denyRequest(id, dto, req.user.sub);
+  }
+
+  @Post(':id/send-for-vitals')
+  @AccountTypes('PHYSICIAN')
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Send an appointment's patient to the nurses' vitals queue",
+  })
+  sendForVitals(
+    @Param('id') id: string,
+    @Req() req: { user: { sub: string } },
+  ) {
+    return this.visitService.sendForVitals(id, req.user.sub);
   }
 
   @Get('patient/:patientId')

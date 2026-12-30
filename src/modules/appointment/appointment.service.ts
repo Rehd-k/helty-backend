@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { AccountType, Prisma } from '@prisma/client';
+import { AccountType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateAppointmentDto,
@@ -17,8 +17,17 @@ import {
   ConfirmAppointmentRequestDto,
   DenyAppointmentRequestDto,
 } from './dto/appointment-request.dto';
-import { DateRangeSkipTakeDto } from '../../common/dto/date-range.dto';
-import { parseDateRange } from '../../common/utils/date-range';
+import { AppointmentListQueryDto } from './dto/appointment-list.query.dto';
+import {
+  activePhysicianId,
+  appointmentVisitInclude,
+  buildAppointmentWhere,
+  clearedVisit,
+  hospitalDayKey,
+  isConfirmedAppointment,
+  parseHospitalDateRange,
+  withVisitStage,
+} from './appointment-visit.util';
 import { patientNameFieldsSelect } from '../../common/utils/patient-display-name.util';
 import { AppointmentNotificationService } from './notification/appointment-notification.service';
 import { isCancelledStatus } from './notification/appointment-message.util';
@@ -46,16 +55,7 @@ export class AppointmentService {
     const { encounterId, ...appointmentData } = createAppointmentDto;
 
     return this.prisma.$transaction(async (tx) => {
-      const appointment = await tx.appointment.create({
-        data: {
-          patientId: appointmentData.patientId,
-          date: new Date(appointmentData.date),
-          status: appointmentData.status,
-          notes: appointmentData.notes,
-          referral: appointmentData.referral,
-          createdById,
-        },
-      });
+      let doctorId = await activePhysicianId(tx, appointmentData.staffId);
 
       if (encounterId) {
         const encounter = await tx.encounter.findUnique({
@@ -69,6 +69,22 @@ export class AppointmentService {
             'Encounter does not belong to the appointment patient',
           );
         }
+        doctorId ??= await activePhysicianId(tx, encounter.doctorId);
+      }
+
+      const appointment = await tx.appointment.create({
+        data: {
+          patientId: appointmentData.patientId,
+          date: new Date(appointmentData.date),
+          status: appointmentData.status,
+          notes: appointmentData.notes,
+          referral: appointmentData.referral,
+          staffId: doctorId ?? undefined,
+          createdById,
+        },
+      });
+
+      if (encounterId) {
         await tx.encounter.update({
           where: { id: encounterId },
           data: {
@@ -93,12 +109,15 @@ export class AppointmentService {
     });
   }
 
-  async findAll(query: DateRangeSkipTakeDto) {
+  async findAll(query: AppointmentListQueryDto) {
     const { skip = 0, take = 20, fromDate, toDate } = query;
-    const { from, to } = parseDateRange(fromDate, toDate);
+    const where = buildAppointmentWhere(
+      parseHospitalDateRange(fromDate, toDate),
+      query,
+    );
     const [appointments, total] = await Promise.all([
       this.prisma.appointment.findMany({
-        where: { date: { gte: from, lte: to } },
+        where,
         skip,
         take,
         include: {
@@ -120,57 +139,41 @@ export class AppointmentService {
               lastName: true,
             },
           },
+          ...appointmentVisitInclude,
         },
-        orderBy: { date: 'desc' },
+        orderBy: { date: query.order === 'asc' ? 'asc' : 'desc' },
       }),
-      this.prisma.appointment.count({
-        where: { date: { gte: from, lte: to } },
-      }),
+      this.prisma.appointment.count({ where }),
     ]);
 
-    return { appointments, total, skip, take };
+    return { appointments: appointments.map(withVisitStage), total, skip, take };
   }
 
   /**
-   * Per-day counts for calendar month grid. Same inclusive `date` filter as {@link findAll}
-   * (`parseDateRange`). Each `date` key is the **UTC** calendar day (YYYY-MM-DD) of
-   * `Appointment.date` (PostgreSQL `to_char(date AT TIME ZONE 'UTC', 'YYYY-MM-DD')`).
-   *
-   * Note: `fromDate`/`toDate` normalization uses the same helpers as list — start/end of
-   * **calendar day in the Node process local timezone** after parsing the ISO strings
-   * (see `parseDateRange` / `startOfDay` / `endOfDay`). Align Flutter query params with
-   * existing GET /appointments calls for consistent windows.
+   * Per-day counts for the calendar month grid. Uses the same hospital-day
+   * (Africa/Lagos) window and filters as {@link findAll}.
    */
   async getCalendarCounts(query: AppointmentCalendarCountsQueryDto) {
-    const { from, to } = parseDateRange(query.fromDate, query.toDate);
-    const includeCancelled = query.includeCancelled === true;
+    const rows = await this.prisma.appointment.findMany({
+      where: buildAppointmentWhere(
+        parseHospitalDateRange(query.fromDate, query.toDate),
+        {
+          staffId: query.staffId,
+          includeUnassigned: query.includeUnassigned,
+          excludeCancelled: query.includeCancelled !== true,
+        },
+      ),
+      select: { date: true },
+      orderBy: { date: 'asc' },
+    });
 
-    const rows = includeCancelled
-      ? await this.prisma.$queryRaw<Array<{ day: string; count: bigint }>>(Prisma.sql`
-          SELECT to_char("Appointment"."date" AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
-                 COUNT(*)::int AS count
-          FROM "Appointment"
-          WHERE "Appointment"."date" >= ${from}
-            AND "Appointment"."date" <= ${to}
-          GROUP BY 1
-          ORDER BY 1
-        `)
-      : await this.prisma.$queryRaw<Array<{ day: string; count: bigint }>>(Prisma.sql`
-          SELECT to_char("Appointment"."date" AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
-                 COUNT(*)::int AS count
-          FROM "Appointment"
-          WHERE "Appointment"."date" >= ${from}
-            AND "Appointment"."date" <= ${to}
-            AND LOWER("Appointment"."status") <> 'cancelled'
-          GROUP BY 1
-          ORDER BY 1
-        `);
-
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const day = hospitalDayKey(row.date);
+      counts.set(day, (counts.get(day) ?? 0) + 1);
+    }
     return {
-      counts: rows.map((r) => ({
-        date: r.day,
-        count: Number(r.count),
-      })),
+      counts: [...counts].map(([date, count]) => ({ date, count })),
     };
   }
 
@@ -379,9 +382,22 @@ export class AppointmentService {
     const becameCancelled =
       statusChanged && isCancelledStatus(updateAppointmentDto.status);
 
+    const doctorId = await activePhysicianId(
+      this.prisma,
+      updateAppointmentDto.staffId,
+    );
+    const leavesQueue =
+      !!existing.queuedAt &&
+      !existing.visitEncounterId &&
+      (dateChanged ||
+        (updateAppointmentDto.status !== undefined &&
+          !isConfirmedAppointment(updateAppointmentDto.status)));
+
     const appointment = await this.prisma.appointment.update({
       where: { id },
       data: {
+        ...(doctorId && { staffId: doctorId }),
+        ...(leavesQueue && clearedVisit),
         ...(updateAppointmentDto.date && {
           date: new Date(updateAppointmentDto.date),
         }),

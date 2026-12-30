@@ -364,14 +364,26 @@ model Appointment {
   staffId   String?
   staff     Staff?   @relation(fields: [staffId], references: [id])
 
-  encounters    Encounter[]
+  /// Encounters that booked this appointment as a follow-up.
+  encounters    Encounter[] @relation("EncounterFollowUpAppointment")
   notifications AppointmentNotification[]
+
+  /// Paid consultation invoice used to queue this visit, and the encounter it produced.
+  queueInvoice     Invoice?   @relation("AppointmentQueueInvoice", fields: [queueInvoiceId], references: [id], onDelete: SetNull)
+  queueInvoiceId   String?
+  queuedAt         DateTime?
+  visitEncounter   Encounter? @relation("AppointmentVisitEncounter", fields: [visitEncounterId], references: [id], onDelete: SetNull)
+  visitEncounterId String?
 
   createdBy   Staff   @relation("AppointmentCreatedBy", fields: [createdById], references: [id])
   createdById String
   updatedBy   Staff?  @relation("AppointmentUpdatedBy", fields: [updatedById], references: [id])
   updatedById String?
 
+  @@index([date])
+  @@index([staffId])
+  @@index([queueInvoiceId])
+  @@index([visitEncounterId])
   @@index([status])
   @@index([specialty])
   @@index([visitType])
@@ -1694,6 +1706,7 @@ model Invoice {
   drugReturns                InvoiceDrugReturn[]
   purchaseItemReturns        InvoicePurchaseItemReturn[]
   outpatientNurseAssignment  OutpatientNurseAssignment?
+  queuedAppointments         Appointment[] @relation("AppointmentQueueInvoice")
 
   @@index([patientId])
   @@index([invoiceID])
@@ -2392,6 +2405,10 @@ enum WardType {
   GENERAL
   ICU
   ISOLATION
+  PRIVATE
+  MATERNITY
+  PAEDIATRIC
+  SURGICAL
 }
 
 enum BedStatus {
@@ -3108,8 +3125,9 @@ model Encounter {
   doctorId       String
   admission      Admission?      @relation("AdmissionEncounter", fields: [admissionId], references: [id])
   admissionId    String?         @unique
-  appointment    Appointment?    @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  appointment    Appointment?    @relation("EncounterFollowUpAppointment", fields: [appointmentId], references: [id], onDelete: SetNull)
   appointmentId  String?
+  visitAppointments Appointment[] @relation("AppointmentVisitEncounter")
   encounterType  EncounterType
   startTime      DateTime
   endTime        DateTime?

@@ -13,6 +13,7 @@ import {
   UpdateWaitingPatientDto,
 } from './dto/waiting-patient.dto';
 import { parseDateRange } from '../../common/utils/date-range';
+import { waitingAppointmentWhere } from '../appointment/appointment-visit.util';
 import { patientNameFieldsSelect } from '../../common/utils/patient-display-name.util';
 import { buildPatientNameSearchWhere } from '../../common/utils/patient-name-search.util';
 import {
@@ -101,6 +102,22 @@ export class WaitingPatientService {
       },
       consultingRoom: { select: { id: true, name: true } },
       vitals: true,
+      queuedAppointments: {
+        where: {
+          queuedAt: { not: null },
+          OR: [
+            waitingAppointmentWhere,
+            { visitEncounter: { status: 'ONGOING' } },
+          ],
+        },
+        orderBy: { queuedAt: 'desc' },
+        take: 1,
+        select: {
+          id: true,
+          date: true,
+          staff: { select: { id: true, firstName: true, lastName: true } },
+        },
+      },
       encounter: { select: { id: true, status: true, startTime: true } },
       updatedBy: { select: { id: true, firstName: true, lastName: true } },
       invoiceItems: {
@@ -131,6 +148,7 @@ export class WaitingPatientService {
       consultingRoom: inv.consultingRoom ?? null,
       vitals: inv.vitals ?? null,
       encounter: inv.encounter ?? null,
+      appointment: inv.queuedAppointments?.[0] ?? null,
       consultationServices: (inv.invoiceItems ?? []).map((it: any) => ({
         invoiceItemId: it.id,
         serviceId: it.serviceId ?? null,

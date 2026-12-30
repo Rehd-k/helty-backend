@@ -5,16 +5,18 @@ import {
   IsDateString,
   IsNotEmpty,
   IsOptional,
+  IsString,
 } from 'class-validator';
+import { toQueryBoolean } from './appointment-list.query.dto';
 
 /**
  * Query for GET /appointments/calendar-counts.
- * fromDate / toDate use the same ISO strings and {@link parseDateRange} window as GET /appointments.
+ * fromDate / toDate use the same hospital-day window as GET /appointments.
  */
 export class AppointmentCalendarCountsQueryDto {
   @ApiProperty({
     description:
-      'Start of range (ISO 8601). Combined with toDate, normalized the same way as GET /appointments (parseDateRange → start-of-day of parsed date in the server process local timezone).',
+      'Start of range (ISO 8601). Normalized to the start of the hospital day (Africa/Lagos), like GET /appointments.',
     example: '2026-05-01T00:00:00.000Z',
   })
   @IsNotEmpty()
@@ -36,7 +38,20 @@ export class AppointmentCalendarCountsQueryDto {
     default: false,
   })
   @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true')
+  @Transform(toQueryBoolean)
   @IsBoolean()
   includeCancelled?: boolean = false;
+
+  @ApiPropertyOptional({ description: 'Only appointments for this doctor' })
+  @IsOptional()
+  @IsString()
+  staffId?: string;
+
+  @ApiPropertyOptional({
+    description: 'With staffId, also include appointments without a doctor',
+  })
+  @IsOptional()
+  @Transform(toQueryBoolean)
+  @IsBoolean()
+  includeUnassigned?: boolean;
 }

@@ -26,6 +26,11 @@ export class CreateAppointmentDto {
   @IsOptional()
   referral?: string;
 
+  /** Assigned physician. Ignored when the staff member is not an active physician. */
+  @IsString()
+  @IsOptional()
+  staffId?: string;
+
   /** When set, the new appointment is linked to this encounter (`Encounter.appointmentId`). */
   @IsString()
   @IsOptional()
@@ -33,6 +38,10 @@ export class CreateAppointmentDto {
 }
 
 export class UpdateAppointmentDto {
+  @IsString()
+  @IsOptional()
+  staffId?: string;
+
   @IsDateString()
   @IsOptional()
   date?: string;
